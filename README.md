@@ -1,9 +1,6 @@
-# 애피소드 서버
+# 🐰 애피소드 서버
 
 엄마의 육아 고민으로 아이가 주인공인 AI 동화를 만드는 서비스 **애피소드**의 백엔드 레포입니다.
-
-## 기술 스택
-Java 21 · Spring Boot 4.1 · Spring Data JPA · PostgreSQL 18 · Flyway · Spring AI · AWS (EC2, S3, SQS) · Docker · GitHub Actions · Terraform
 
 ## 로컬 실행
 Docker 가 켜져 있으면 `local` 프로필에서 `compose.yaml` 의 PostgreSQL 이 자동으로 뜹니다.
