@@ -1,0 +1,8 @@
+spring:
+  docker:
+    compose:
+      enabled: false
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/aepisode}
+    username: ${DB_USERNAME:aepisode}
+    password: ${DB_PASSWORD:aepisode}

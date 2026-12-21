@@ -1,0 +1,9 @@
+services:
+  postgres:
+    image: 'postgres:18'
+    environment:
+      - 'POSTGRES_DB=aepisode'
+      - 'POSTGRES_USER=aepisode'
+      - 'POSTGRES_PASSWORD=aepisode'
+    ports:
+      - '5432:5432'

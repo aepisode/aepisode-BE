@@ -1,0 +1,6 @@
+# 배포 서버용: 값은 환경 변수로 주입한다 (.env 또는 GitHub Secrets)
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
