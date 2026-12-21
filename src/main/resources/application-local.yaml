@@ -1,0 +1,7 @@
+# 로컬 개발: ./compose.yaml 의 PostgreSQL 을 Spring Boot 가 자동으로 띄우고 연결한다 (Docker 필요)
+spring:
+  jpa:
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
