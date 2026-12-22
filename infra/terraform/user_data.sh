@@ -31,6 +31,8 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
   > /etc/apt/sources.list.d/docker.list
 apt-get update -y
 apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+# ECR 로그인 도우미: 서버의 인스턴스 역할로 그때그때 ECR 로그인 (비밀번호를 저장하지 않음)
+apt-get install -y amazon-ecr-credential-helper
 systemctl enable --now docker
 usermod -aG docker ubuntu
 

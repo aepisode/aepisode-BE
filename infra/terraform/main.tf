@@ -77,11 +77,15 @@ resource "aws_instance" "app" {
   key_name               = aws_key_pair.this.key_name
   vpc_security_group_ids = [aws_security_group.app.id]
   user_data              = file("${path.module}/user_data.sh")
+  # ECR에서 이미지를 받기 위한 역할 (ecr.tf). 실행 중인 서버에 재시작 없이 붙는다
+  iam_instance_profile = aws_iam_instance_profile.app_server.name
 
   # IMDSv2 강제 (메타데이터 탈취 공격 방지)
+  # hop 제한 1: 서버 자체만 역할 자격 증명을 받을 수 있고, 도커 컨테이너(앱)는 받지 못한다
   metadata_options {
-    http_endpoint = "enabled"
-    http_tokens   = "required"
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
   }
 
   # CPU 크레딧을 다 쓰면 느려질 뿐, 초과 요금은 나오지 않도록 (기본값 unlimited는 초과분 과금)
