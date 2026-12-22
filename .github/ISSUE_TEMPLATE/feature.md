@@ -2,7 +2,7 @@
 name: 🛠️ 기능 구현
 about: 기능의 구현 작업을 등록해 주세요
 title: "[FEAT] "
-labels: feature
+labels: "Feature ✨"
 assignees: ''
 ---
 
