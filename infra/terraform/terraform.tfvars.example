@@ -1,0 +1,8 @@
+# 이 파일을 terraform.tfvars로 복사해서 값을 채우세요.
+# terraform.tfvars는 .gitignore에 등록돼 있어 GitHub에 올라가지 않습니다.
+
+# SSH 공개키(.pub) 경로. 개인키(.pub 없는 파일)는 절대 넣지 마세요.
+public_key_path = "~/.ssh/aepisode-ec2.pub"
+
+# SSH 접속을 허용할 IP (/32 = 내 IP 하나). 내 IP 확인: curl -s https://checkip.amazonaws.com
+ssh_allowed_cidrs = ["x.x.x.x/32"]
