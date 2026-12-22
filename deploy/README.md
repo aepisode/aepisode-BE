@@ -1,13 +1,13 @@
 # 🚀 Deploy (EC2 + Docker Compose)
 
-배포 서버(EC2)에서 Docker Compose로 앱을 실행합니다. 서버에는 이 `deploy/` 폴더만 있으면 됩니다.
+배포 서버(EC2) **한 대**에서 Docker Compose로 앱을 실행합니다. 서버에는 이 `deploy/` 폴더만 있으면 됩니다.
 
 ## 📦 구성
 
 | 컨테이너 | 역할 | 메모리 제한 |
 | --- | --- | --- |
 | `nginx` | 외부 요청을 받아 전달 (`/` → prod, `/dev/` → dev), 80 포트만 공개 | 64MB |
-| `app-prod-blue` / `app-prod-green` | 운영 서버. 배포할 때마다 번갈아 사용 (무중단 배포) | 각 400MB |
+| `app-prod-blue` / `app-prod-green` | 운영 앱 컨테이너 자리 2개. 평소엔 하나만 켜져 있고, 배포할 때 잠깐 둘 다 켜졌다가 새 버전만 남음 (무중단 배포) | 각 400MB |
 | `app-dev` | 개발 서버 | 350MB |
 
 - 앱 이미지: `ghcr.io/aepisode/aepisode-be:<태그>`
