@@ -73,13 +73,37 @@ ensure_nginx() {
 deploy_dev() {
   log "dev 배포 시작 (tag=$TAG)"
   pull app-dev
+
+  # dev는 컨테이너가 하나라 교체 후에 확인한다. 실패하면 교체 전 이미지로 되돌린다
+  local cid prev=""
+  cid="$($COMPOSE ps -a -q app-dev 2>/dev/null || true)"
+  if [[ -n "$cid" ]]; then
+    prev="$(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || true)"
+  fi
+
   $COMPOSE up -d --force-recreate app-dev
   if wait_healthy "http://127.0.0.1:8081/dev/health"; then
     log "dev 배포 완료"
-  else
-    log "dev 헬스 체크 실패. 로그: $COMPOSE logs --tail=100 app-dev" >&2
+    return 0
+  fi
+
+  log "dev 새 버전 헬스 체크 실패 (tag=$TAG)" >&2
+  $COMPOSE logs --tail=100 app-dev >&2 || true
+
+  if [[ -z "$prev" ]]; then
+    log "이전 버전이 없어(첫 배포) 되돌릴 수 없습니다. dev를 중지합니다." >&2
+    $COMPOSE stop app-dev >/dev/null || true
     exit 1
   fi
+
+  log "이전 버전($prev)으로 되돌립니다" >&2
+  if IMAGE="${prev%:*}" TAG="${prev##*:}" $COMPOSE up -d --force-recreate app-dev \
+      && wait_healthy "http://127.0.0.1:8081/dev/health"; then
+    log "이전 버전으로 되돌렸습니다. 배포는 실패로 처리합니다." >&2
+  else
+    log "이전 버전으로도 뜨지 않습니다. 직접 확인이 필요합니다: $COMPOSE logs app-dev" >&2
+  fi
+  exit 1
 }
 
 # 운영 배포 중에는 메모리를 확보하려고 dev를 잠깐 내렸다가, 끝나면(실패해도) 다시 켠다

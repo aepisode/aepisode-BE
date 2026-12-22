@@ -27,5 +27,5 @@ scp "${SSH_OPTS[@]}" docker-compose.yml deploy.sh "$REMOTE:$REMOTE_DIR/"
 scp "${SSH_OPTS[@]}" nginx/nginx.conf "$REMOTE:$REMOTE_DIR/nginx/"
 scp "${SSH_OPTS[@]}" nginx/conf.d/default.conf "$REMOTE:$REMOTE_DIR/nginx/conf.d/"
 
-# 서버에서 배포 실행. 실패하면 deploy.sh가 기존 버전을 유지하고, 이 스크립트도 실패로 끝난다
+# 서버에서 배포 실행. 실패하면 이 스크립트도 실패로 끝난다 (prod는 기존 버전 유지, dev는 이전 이미지로 되돌림)
 ssh "${SSH_OPTS[@]}" "$REMOTE" "cd $REMOTE_DIR && chmod +x deploy.sh && ./deploy.sh $TARGET $TAG"
