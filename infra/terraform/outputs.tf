@@ -22,3 +22,18 @@ output "db_master_secret_arn" {
   description = "RDS 마스터 비밀번호가 저장된 Secrets Manager ARN (값이 아니라 위치)"
   value       = aws_db_instance.this.master_user_secret[0].secret_arn
 }
+
+output "ecr_registry" {
+  description = "ECR 레지스트리 주소 (GitHub Secret ECR_REGISTRY에 등록, 레포에 커밋 금지)"
+  value       = split("/", aws_ecr_repository.app.repository_url)[0]
+}
+
+output "ecr_repository_name" {
+  description = "ECR 저장소 이름"
+  value       = aws_ecr_repository.app.name
+}
+
+output "github_actions_role_arn" {
+  description = "GitHub Actions가 ECR에 올릴 때 쓰는 역할 (GitHub Secret AWS_ROLE_ARN에 등록)"
+  value       = aws_iam_role.github_push.arn
+}

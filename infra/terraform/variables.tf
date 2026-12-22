@@ -59,3 +59,27 @@ variable "alert_email" {
   description = "CloudWatch 알람을 받을 이메일 (terraform.tfvars에만 작성, 커밋 금지)"
   type        = string
 }
+
+variable "github_oidc_sub_prefix" {
+  description = "GitHub OIDC 토큰 sub의 레포 부분 (gh api repos/<owner>/<repo>/actions/oidc/customization/sub 의 sub_claim_prefix)"
+  type        = string
+  default     = "repo:aepisode@371394987/aepisode-BE@1505049683"
+}
+
+variable "deploy_branches" {
+  description = "ECR에 이미지를 올릴 수 있는 브랜치"
+  type        = list(string)
+  default     = ["develop", "main"]
+}
+
+variable "ecr_keep_dev_images" {
+  description = "ECR에 남길 dev 이미지 수"
+  type        = number
+  default     = 10
+}
+
+variable "ecr_keep_prod_images" {
+  description = "ECR에 남길 prod 이미지 수 (되돌리기용으로 dev보다 넉넉히)"
+  type        = number
+  default     = 10
+}
