@@ -63,11 +63,58 @@ wait_healthy() {
   return 1
 }
 
+# 새 nginx 설정(remote-deploy.sh가 .incoming/nginx 에 올림)을 검사한 뒤 적용한다
+# 파일은 같은 자리에 덮어써서(inode 유지) 컨테이너가 새 내용을 보게 한다
+# 검사에 실패하면 이전 설정으로 되돌리고, 앱은 건드리지 않고 실패로 끝낸다
+INCOMING="${INCOMING:-.incoming/nginx}"
+NGINX_FILES=("nginx/nginx.conf" "nginx/conf.d/default.conf")
+BACKUP_DIR=".nginx-backup"
+
+install_nginx_config() {
+  [[ -d "$INCOMING" ]] || return 0
+  rm -rf "$BACKUP_DIR"; mkdir -p "$BACKUP_DIR"
+  local f
+  for f in "${NGINX_FILES[@]}"; do
+    if [[ -f "$f" ]]; then
+      mkdir -p "$BACKUP_DIR/$(dirname "$f")"
+      cp "$f" "$BACKUP_DIR/$f"
+    fi
+    mkdir -p "$(dirname "$f")"
+    cat "$INCOMING/$(basename "$f")" > "$f"
+  done
+  rm -rf "$INCOMING"
+}
+
+restore_nginx_config() {
+  local f
+  for f in "${NGINX_FILES[@]}"; do
+    if [[ -f "$BACKUP_DIR/$f" ]]; then
+      cat "$BACKUP_DIR/$f" > "$f"
+    fi
+  done
+}
+
 ensure_nginx() {
   if [[ ! -f "$UPSTREAM_FILE" ]]; then
     echo 'set $prod_upstream http://app-prod-blue:8080;' > "$UPSTREAM_FILE"
   fi
-  $COMPOSE up -d nginx
+  install_nginx_config
+
+  # 실행 중인 nginx와 상관없이 같은 마운트로 일회용 컨테이너를 띄워 설정을 검사한다
+  if ! $COMPOSE run --rm --no-deps -T nginx nginx -t >/dev/null 2>"$BACKUP_DIR.err"; then
+    log "nginx 설정 검사 실패. 이전 설정으로 되돌리고 배포를 중단합니다. 앱은 바뀌지 않았습니다." >&2
+    cat "$BACKUP_DIR.err" >&2 || true
+    restore_nginx_config
+    rm -f "$BACKUP_DIR.err"
+    exit 1
+  fi
+  rm -f "$BACKUP_DIR.err"
+
+  if [[ -n "$($COMPOSE ps -q --status running nginx 2>/dev/null)" ]]; then
+    $COMPOSE exec -T nginx nginx -s reload
+  else
+    $COMPOSE up -d nginx
+  fi
 }
 
 deploy_dev() {
