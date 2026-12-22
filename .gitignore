@@ -70,3 +70,5 @@ deploy/nginx/conf.d/upstream/*.bak
 deploy/.incoming/
 deploy/.nginx-backup/
 deploy/.nginx-backup.err
+deploy/.image
+deploy/.docker/

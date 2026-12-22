@@ -10,7 +10,8 @@ permissions:
   contents: read
 
 env:
-  IMAGE: ghcr.io/aepisode/aepisode-be
+  AWS_REGION: ap-southeast-2
+  ECR_REPOSITORY: aepisode-be
 
 jobs:
   test:
@@ -42,29 +43,51 @@ jobs:
   image:
     needs: test
     runs-on: ubuntu-latest
+    # OIDC 토큰은 이 job에서만 받는다 (ECR에 올릴 때만 AWS 권한 필요)
     permissions:
       contents: read
-      packages: write
+      id-token: write
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 태그: develop → dev-<커밋 12자리>, main → prod-<커밋 12자리>
+      # ECR이 dev·prod 이미지를 따로 세어 오래된 것만 지운다 (prod 이미지가 dev 배포 때문에 지워지지 않음)
       - id: meta
-        run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        run: |
+          if [ "$GITHUB_REF_NAME" = "main" ]; then prefix=prod; else prefix=dev; fi
+          echo "tag=${prefix}-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-duration-seconds: 900
+          mask-aws-account-id: true
+      - uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      # 태그를 덮어쓸 수 없는 저장소라, 같은 커밋을 다시 실행하면 이미 올라간 이미지를 그대로 쓴다
+      - name: Check existing image
+        id: exists
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::이미지($TAG)가 이미 있어 빌드를 건너뜁니다."
+          fi
+      - if: steps.exists.outputs.found != 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build and push (linux/amd64)
+        if: steps.exists.outputs.found != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64
           push: true
-          # 커밋별 고정 태그 (같은 태그를 덮어쓰지 않음)
-          tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+          # 레지스트리 주소(계정 번호 포함)는 시크릿이라 로그에 ***로 가려진다
+          tags: ${{ secrets.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ steps.meta.outputs.tag }}
+          # 단일 이미지로 올린다 (부가 manifest가 없어야 ECR 수명 주기 규칙이 단순하게 동작)
+          provenance: false
+          sbom: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -97,6 +120,7 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          IMAGE: ${{ secrets.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}
         run: ./deploy/remote-deploy.sh dev "${{ needs.image.outputs.tag }}"
 
   deploy-prod:
@@ -128,4 +152,5 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          IMAGE: ${{ secrets.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}
         run: ./deploy/remote-deploy.sh prod "${{ needs.image.outputs.tag }}"
