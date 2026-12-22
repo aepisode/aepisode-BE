@@ -6,11 +6,6 @@ on:
   push:
     branches: [ develop, main ]
 
-# 서버 하나에 배포하므로 dev/prod 배포가 동시에 돌지 않게 한다
-concurrency:
-  group: deploy-server
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
@@ -77,9 +72,27 @@ jobs:
     if: github.ref_name == 'develop'
     needs: image
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # 배포 job만 줄을 세운다. 대기 중인 배포는 같은 브랜치의 더 새 배포로만 대체된다
+    # dev와 prod가 서버에서 겹치는 건 deploy.sh의 잠금으로 막는다
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check latest commit
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # 빌드가 늦게 끝난 이전 커밋이 더 새 버전을 덮어쓰지 않게, 브랜치의 최신 커밋일 때만 배포한다
+        run: |
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::더 새 커밋($head)이 있어 이 커밋은 배포하지 않습니다."
+          fi
       - name: Deploy to dev
+        if: steps.latest.outputs.skip != 'true'
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -92,9 +105,25 @@ jobs:
     runs-on: ubuntu-latest
     # production 환경의 승인자가 승인해야 진행된다
     environment: production
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check latest commit
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # 빌드가 늦게 끝난 이전 커밋이 더 새 버전을 덮어쓰지 않게, 브랜치의 최신 커밋일 때만 배포한다
+        run: |
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::더 새 커밋($head)이 있어 이 커밋은 배포하지 않습니다."
+          fi
       - name: Deploy to prod
+        if: steps.latest.outputs.skip != 'true'
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}

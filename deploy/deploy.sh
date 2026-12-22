@@ -12,6 +12,19 @@ if [[ "$TARGET" != "prod" && "$TARGET" != "dev" ]] || [[ -z "$TAG" ]]; then
   exit 1
 fi
 
+# dev와 prod 배포가 서버에서 동시에 돌지 않게 잠근다 (먼저 시작한 배포가 끝날 때까지 대기)
+LOCK_FILE="${LOCK_FILE:-/tmp/aepisode-deploy.lock}"
+LOCK_WAIT="${LOCK_WAIT:-600}"   # 최대 10분 대기 (GitHub Actions job 제한 20분보다 짧게)
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCK_FILE"
+  if ! flock -w "$LOCK_WAIT" 9; then
+    echo "다른 배포가 ${LOCK_WAIT}초 넘게 진행 중이라 이번 배포를 중단합니다. 서버 상태는 바뀌지 않았습니다." >&2
+    exit 1
+  fi
+else
+  echo "flock이 없어 동시 배포 잠금 없이 진행합니다 (로컬 테스트용)." >&2
+fi
+
 export TAG
 COMPOSE="docker compose"
 UPSTREAM_FILE="nginx/conf.d/upstream/prod.inc"
@@ -142,8 +155,9 @@ else
   deploy_dev
 fi
 
-# 디스크 정리: 앱 이미지는 최근 3개(현재 prod, 직전 prod, dev)만 남기고 지운다
-# 실행 중인 컨테이너가 쓰는 이미지는 docker가 지우지 않는다
+# 디스크 정리: 앱 이미지는 최근 3개만 남기고 지운다
+# 컨테이너(멈춘 것 포함)가 쓰는 이미지는 docker가 지우지 않으므로, 직전 prod 색의 이미지는 남는다
+# 잠금 안에서 실행되므로 다른 배포가 받은 이미지를 지우지 않는다
 IMAGE_REPO="${IMAGE:-ghcr.io/aepisode/aepisode-be}"
 docker images "$IMAGE_REPO" --format '{{.Repository}}:{{.Tag}}' | tail -n +4 | xargs -r docker rmi >/dev/null 2>&1 || true
 docker image prune -f >/dev/null
