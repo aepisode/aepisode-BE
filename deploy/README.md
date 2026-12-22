@@ -85,7 +85,7 @@ IMAGE=aepisode-be PULL=0 ./deploy.sh prod local
    ```bash
    # 로컬에서
    ssh-keygen -t ed25519 -f ~/.ssh/aepisode-deploy -C "github-actions-deploy" -N ""
-   # 서버에서: ~/.ssh/authorized_keys 에 'restrict <공개키 내용>' 한 줄 추가 (포워딩, 터미널 할당 차단)
+   # 서버에서: ~/.ssh/authorized_keys 에 'restrict <공개키 내용>' 한 줄 추가 (포워딩, 터미널 할당 차단. 명령 실행 권한은 팀원 pem과 같으니 유출에 주의)
    ```
    개인키(`~/.ssh/aepisode-deploy`) 내용은 `DEPLOY_SSH_KEY` 시크릿에만 넣고, 로컬 파일은 지웁니다.
 2. 앱 전용 DB 사용자를 만듭니다. (RDS 마스터 계정은 앱에서 쓰지 않습니다)
