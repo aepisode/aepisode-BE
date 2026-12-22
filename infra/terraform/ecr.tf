@@ -98,7 +98,7 @@ data "aws_iam_policy_document" "github_push_assume" {
 
 resource "aws_iam_role" "github_push" {
   name                 = "${var.project}-github-ecr-push"
-  description          = "GitHub Actions(develop/main)가 ECR에 이미지를 올릴 때 사용"
+  description          = "GitHub Actions (develop, main) pushes app images to ECR"
   assume_role_policy   = data.aws_iam_policy_document.github_push_assume.json
   max_session_duration = 3600
 }
@@ -145,7 +145,7 @@ data "aws_iam_policy_document" "ec2_assume" {
 
 resource "aws_iam_role" "app_server" {
   name               = "${var.project}-app-server"
-  description        = "앱 서버(EC2)가 ECR에서 이미지를 받을 때 사용"
+  description        = "App server (EC2) pulls app images from ECR"
   assume_role_policy = data.aws_iam_policy_document.ec2_assume.json
 }
 
