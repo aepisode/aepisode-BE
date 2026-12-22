@@ -1,0 +1,131 @@
+name: CD
+
+# develop push → dev 배포, main push → prod 배포 (production 환경 승인 필요)
+# pull_request에서는 실행되지 않으므로 PR에서 시크릿이 노출되지 않는다
+on:
+  push:
+    branches: [ develop, main ]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/aepisode/aepisode-be
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: aepisode
+          POSTGRES_USER: aepisode
+          POSTGRES_PASSWORD: aepisode
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aepisode"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Build and test
+        run: ./gradlew build
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: meta
+        run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push (linux/amd64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          # 커밋별 고정 태그 (같은 태그를 덮어쓰지 않음)
+          tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-dev:
+    if: github.ref_name == 'develop'
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # 배포 job만 줄을 세운다. 대기 중인 배포는 같은 브랜치의 더 새 배포로만 대체된다
+    # dev와 prod가 서버에서 겹치는 건 deploy.sh의 잠금으로 막는다
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check latest commit
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # 빌드가 늦게 끝난 이전 커밋이 더 새 버전을 덮어쓰지 않게, 브랜치의 최신 커밋일 때만 배포한다
+        run: |
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::더 새 커밋($head)이 있어 이 커밋은 배포하지 않습니다."
+          fi
+      - name: Deploy to dev
+        if: steps.latest.outputs.skip != 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: ./deploy/remote-deploy.sh dev "${{ needs.image.outputs.tag }}"
+
+  deploy-prod:
+    if: github.ref_name == 'main'
+    needs: image
+    runs-on: ubuntu-latest
+    # production 환경의 승인자가 승인해야 진행된다
+    environment: production
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check latest commit
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # 빌드가 늦게 끝난 이전 커밋이 더 새 버전을 덮어쓰지 않게, 브랜치의 최신 커밋일 때만 배포한다
+        run: |
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::더 새 커밋($head)이 있어 이 커밋은 배포하지 않습니다."
+          fi
+      - name: Deploy to prod
+        if: steps.latest.outputs.skip != 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: ./deploy/remote-deploy.sh prod "${{ needs.image.outputs.tag }}"

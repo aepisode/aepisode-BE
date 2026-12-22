@@ -67,3 +67,6 @@ deploy/env/*.env
 !deploy/env/*.env.example
 deploy/nginx/conf.d/upstream/*.inc
 deploy/nginx/conf.d/upstream/*.bak
+deploy/.incoming/
+deploy/.nginx-backup/
+deploy/.nginx-backup.err

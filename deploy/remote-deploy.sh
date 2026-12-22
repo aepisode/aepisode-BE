@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# GitHub Actions에서 실행: 배포 파일을 서버로 복사하고 서버의 deploy.sh를 실행한다
+# 필요한 환경 변수: DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS
+set -euo pipefail
+
+TARGET="$1"
+TAG="$2"
+: "${DEPLOY_HOST:?}" "${DEPLOY_SSH_KEY:?}" "${DEPLOY_KNOWN_HOSTS:?}"
+
+cd "$(dirname "$0")"
+
+SSH_DIR="$(mktemp -d)"
+trap 'rm -rf "$SSH_DIR"' EXIT
+printf '%s\n' "$DEPLOY_SSH_KEY" > "$SSH_DIR/key"
+printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$SSH_DIR/known_hosts"
+chmod 600 "$SSH_DIR/key"
+
+# 서버 호스트 키를 고정해서 확인 (모르는 서버면 접속하지 않음)
+SSH_OPTS=(-i "$SSH_DIR/key" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_DIR/known_hosts" -o BatchMode=yes)
+REMOTE="ubuntu@$DEPLOY_HOST"
+REMOTE_DIR="aepisode/deploy"
+
+ssh "${SSH_OPTS[@]}" "$REMOTE" "mkdir -p $REMOTE_DIR/nginx/conf.d/upstream $REMOTE_DIR/env $REMOTE_DIR/.incoming/nginx"
+
+# 서버에만 있는 env/*.env, upstream/prod.inc 는 덮어쓰지 않는다
+scp "${SSH_OPTS[@]}" docker-compose.yml deploy.sh "$REMOTE:$REMOTE_DIR/"
+# nginx 설정은 바로 덮어쓰지 않고, deploy.sh가 검사한 뒤 적용한다
+scp "${SSH_OPTS[@]}" nginx/nginx.conf nginx/conf.d/default.conf "$REMOTE:$REMOTE_DIR/.incoming/nginx/"
+
+# 서버에서 배포 실행. 실패하면 이 스크립트도 실패로 끝난다 (prod는 기존 버전 유지, dev는 이전 이미지로 되돌림)
+ssh "${SSH_OPTS[@]}" "$REMOTE" "cd $REMOTE_DIR && chmod +x deploy.sh && ./deploy.sh $TARGET $TAG"
