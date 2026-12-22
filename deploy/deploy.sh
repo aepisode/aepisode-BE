@@ -63,6 +63,22 @@ deploy_dev() {
   fi
 }
 
+# 운영 배포 중에는 메모리를 확보하려고 dev를 잠깐 내렸다가, 끝나면(실패해도) 다시 켠다
+DEV_WAS_RUNNING=0
+pause_dev() {
+  if [[ -n "$($COMPOSE ps -q --status running app-dev 2>/dev/null)" ]]; then
+    DEV_WAS_RUNNING=1
+    log "메모리 확보를 위해 dev를 잠시 중지합니다"
+    $COMPOSE stop app-dev >/dev/null
+  fi
+}
+resume_dev() {
+  if [[ "$DEV_WAS_RUNNING" == "1" ]]; then
+    log "dev를 다시 시작합니다"
+    $COMPOSE start app-dev >/dev/null || log "dev 재시작 실패. 직접 확인이 필요합니다: $COMPOSE start app-dev" >&2
+  fi
+}
+
 deploy_prod() {
   local current next
   if grep -q "app-prod-green" "$UPSTREAM_FILE"; then
@@ -71,6 +87,9 @@ deploy_prod() {
     current="blue"; next="green"
   fi
   log "prod 배포 시작 (현재=$current, 새 버전=$next, tag=$TAG)"
+
+  pause_dev
+  trap resume_dev EXIT
 
   pull "app-prod-$next"
   $COMPOSE up -d --force-recreate "app-prod-$next"
