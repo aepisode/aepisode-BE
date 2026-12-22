@@ -1,0 +1,25 @@
+# 빌드에 필요 없는 파일과 민감 파일은 이미지에 넣지 않는다
+.git
+.github
+.gradle
+.idea
+build
+out
+infra
+deploy
+*.md
+compose.yaml
+Dockerfile
+.dockerignore
+
+# 민감 파일
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ed25519*
+*.tfstate*
+*.tfvars
