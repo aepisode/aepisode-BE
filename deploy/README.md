@@ -10,7 +10,9 @@
 | `app-prod-blue` / `app-prod-green` | 운영 앱 컨테이너 자리 2개. 평소엔 하나만 켜져 있고, 배포할 때 잠깐 둘 다 켜졌다가 새 버전만 남음 (무중단 배포) | 각 400MB |
 | `app-dev` | 개발 서버 | 350MB |
 
-- 앱 이미지: `ghcr.io/aepisode/aepisode-be:<태그>`
+- 앱 이미지: AWS ECR 비공개 저장소 `aepisode-be` (태그 `dev-<커밋 12자리>`, `prod-<커밋 12자리>`)
+  - 서버는 EC2에 붙은 역할(`aepisode-app-server`, 이 저장소 읽기만)로 받습니다. 서버에 AWS 키나 비밀번호를 두지 않습니다.
+  - ECR 주소(계정 번호 포함)는 레포에 적지 않습니다. GitHub Secret `ECR_REGISTRY`와 서버의 `deploy/.image`에만 있습니다.
 - DB: RDS PostgreSQL (`aepisode_prod`, `aepisode_dev`), SSL 연결
 - actuator(`/actuator/**`)는 외부에 공개하지 않습니다. 헬스 체크는 nginx 컨테이너 안에서만 합니다.
 - 로그는 컨테이너당 10MB × 3개까지만 보관합니다.
@@ -53,11 +55,16 @@ cd deploy
 
 ## 🔙 되돌리기
 
-이전 태그로 다시 배포하면 됩니다.
+이전 태그로 다시 배포하면 됩니다. 서버가 ECR에서 직접 받으므로 ECR에 남아 있는 버전(dev·prod 각각 최근 10개)이면 어느 것이든 됩니다.
 
 ```bash
-./deploy.sh prod <이전 태그>
+cd ~/aepisode/deploy
+./deploy.sh prod prod-<이전 커밋 12자리>
+./deploy.sh dev  dev-<이전 커밋 12자리>
 ```
+
+- 태그 목록: AWS 콘솔 → ECR → `aepisode-be`, 또는 서버에 남은 이미지 `docker images | grep aepisode-be`
+- prod에는 `prod-` 태그만, dev에는 `dev-` 태그만 쓸 수 있습니다.
 
 - 이미 적용된 DB 마이그레이션(Flyway)은 되돌려지지 않습니다. 이전 버전 앱이 새 스키마에서도 동작하는지 확인하고 되돌리세요.
 - GitHub Actions에서 예전 실행을 Re-run하면 최신 커밋이 아니라서 배포를 건너뜁니다. 되돌릴 때는 위 명령을 쓰거나, revert 커밋을 머지하세요.
@@ -68,17 +75,19 @@ cd deploy
 docker build -t aepisode-be:local .
 cd deploy
 # env/prod.env, env/dev.env를 로컬 DB 값으로 만든 뒤
-IMAGE=aepisode-be PULL=0 ./deploy.sh prod local
+IMAGE=aepisode-be PULL=0 ./deploy.sh prod prod-local
 ```
 
 ## 🤖 자동 배포 (GitHub Actions, `.github/workflows/cd.yml`)
 
 | 브랜치 push | 동작 |
 | --- | --- |
-| `develop` | 테스트 → amd64 이미지 빌드 → GHCR 푸시 → dev 배포 |
-| `main` | 테스트 → amd64 이미지 빌드 → GHCR 푸시 → production 환경 승인 → prod 배포 |
+| `develop` | 테스트 → amd64 이미지 빌드 → ECR 푸시(`dev-` 태그) → dev 배포 |
+| `main` | 테스트 → amd64 이미지 빌드 → ECR 푸시(`prod-` 태그) → production 환경 승인 → prod 배포 |
 
-- 이미지 태그는 커밋 SHA(앞 12자리)라 덮어쓰지 않습니다. 되돌릴 때는 이전 커밋의 태그로 `./deploy.sh prod <태그>`.
+- 이미지 태그는 `dev-`/`prod-` + 커밋 SHA 앞 12자리이고, ECR이 같은 태그를 덮어쓰지 못하게 막습니다. 같은 커밋을 다시 실행하면 이미 올라간 이미지를 그대로 씁니다.
+- ECR에는 dev·prod 이미지를 각각 최근 10개만 남기고 자동으로 지웁니다(저장 요금 절감). 서버에는 각각 최근 3개와 실행 중인 이미지가 남습니다.
+- GitHub Actions는 OIDC로 배포할 때만 15분짜리 AWS 권한을 받아 ECR에 올립니다. 이 권한은 이 레포의 `develop`·`main` push에서만 받을 수 있습니다(PR, 다른 브랜치, 포크 불가).
 - PR에서는 실행되지 않습니다(시크릿 노출 방지).
 - 테스트와 이미지 빌드는 동시에 돌 수 있고, 배포 job만 dev·prod 각각 줄을 섭니다. 대기 중인 배포는 같은 브랜치의 더 새 배포로만 대체되고, dev와 prod가 서버에서 겹치는 건 `deploy.sh`의 잠금으로 막습니다.
 - 배포 직전에 브랜치의 최신 커밋인지 확인합니다. 빌드가 늦게 끝난 이전 커밋은 배포하지 않습니다.
@@ -92,7 +101,10 @@ IMAGE=aepisode-be PULL=0 ./deploy.sh prod local
 | `DEPLOY_SSH_KEY` | 배포 전용 SSH 개인키 (팀원에게 나눠 준 pem과 다른 키) |
 | `DEPLOY_KNOWN_HOSTS` | 서버 호스트 키 (`ssh-keyscan -t ed25519 <서버 IP>` 결과) |
 
-- GHCR 푸시는 GitHub가 자동으로 주는 `GITHUB_TOKEN`을 쓰므로 따로 만들 필요가 없습니다.
+| `AWS_ROLE_ARN` | ECR에 올릴 때 쓰는 역할 (`terraform output github_actions_role_arn`) |
+| `ECR_REGISTRY` | ECR 레지스트리 주소 (`terraform output ecr_registry`) |
+
+- AWS 키(액세스 키)는 어디에도 등록하지 않습니다. `AWS_ROLE_ARN`, `ECR_REGISTRY`는 비밀번호는 아니지만 계정 번호가 들어 있어 로그에 가려지도록 시크릿으로 둡니다.
 
 ### 서버 최초 준비 (1회)
 
@@ -129,9 +141,12 @@ IMAGE=aepisode-be PULL=0 ./deploy.sh prod local
    vi ~/aepisode/deploy/env/dev.env
    chmod 600 ~/aepisode/deploy/env/*.env
    ```
-4. GHCR 패키지를 Public으로 바꿉니다. 새 패키지는 처음에 Private로 만들어져서, 그대로 두면 서버가 이미지를 받지 못해 첫 배포가 실패합니다(기존 버전에는 영향 없음).
-   - 순서: CD 워크플로가 처음 실행되어 이미지를 푸시 → GitHub → Packages → `aepisode-be` → Package settings → Change visibility → Public → 실패한 배포 job을 Re-run
-   - Public이면 서버에 GHCR 로그인 정보(토큰)를 둘 필요가 없습니다. 레포가 공개라 이미지 공개도 문제없고, 이미지에는 비밀 값이 들어가지 않습니다.
+4. 서버에 ECR 로그인 도우미를 설치합니다. (새로 만드는 서버는 `user_data.sh`가 설치)
+   ```bash
+   sudo apt-get install -y amazon-ecr-credential-helper
+   ```
+   - 도우미는 EC2 역할로 그때그때 ECR 로그인 토큰을 받아 씁니다. `deploy.sh`가 이 폴더 전용 docker 설정(`deploy/.docker/config.json`)에 "ECR은 도우미 사용"만 적고, 토큰 캐시도 꺼서 서버에 로그인 정보가 남지 않습니다.
+   - EC2 메타데이터 hop 제한이 1이라 앱 컨테이너는 이 역할을 쓸 수 없습니다.
 
 ### 환경 변수 추가
 

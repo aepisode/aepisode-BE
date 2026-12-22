@@ -1,7 +1,7 @@
 # 배포 서버(EC2)용 Docker Compose
 # - 외부에 포트를 여는 것은 nginx뿐이다 (80)
 # - prod는 blue/green 두 벌을 번갈아 띄워 무중단 배포한다 (deploy.sh)
-# - 이미지 태그는 deploy.sh가 TAG 환경 변수로 넘긴다
+# - 이미지 주소와 태그는 deploy.sh가 IMAGE, TAG 환경 변수로 넘긴다 (ECR 주소는 레포에 두지 않음)
 
 x-app: &app
   restart: unless-stopped
@@ -39,7 +39,7 @@ services:
 
   app-prod-blue:
     <<: *app
-    image: ${IMAGE:-ghcr.io/aepisode/aepisode-be}:${TAG:-latest}
+    image: ${IMAGE:?IMAGE required}:${TAG:?TAG required}
     container_name: app-prod-blue
     env_file: ./env/prod.env
     environment:
@@ -48,7 +48,7 @@ services:
 
   app-prod-green:
     <<: *app
-    image: ${IMAGE:-ghcr.io/aepisode/aepisode-be}:${TAG:-latest}
+    image: ${IMAGE:?IMAGE required}:${TAG:?TAG required}
     container_name: app-prod-green
     env_file: ./env/prod.env
     environment:
@@ -57,7 +57,7 @@ services:
 
   app-dev:
     <<: *app
-    image: ${IMAGE:-ghcr.io/aepisode/aepisode-be}:${TAG:-latest}
+    image: ${IMAGE:?IMAGE required}:${TAG:?TAG required}
     container_name: app-dev
     env_file: ./env/dev.env
     mem_limit: 350m
