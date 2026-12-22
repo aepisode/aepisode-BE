@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# 사용법: ./deploy.sh prod <이미지 태그>   → blue/green 무중단 배포
+#        ./deploy.sh dev  <이미지 태그>   → 개발 서버 재시작 배포
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+TARGET="${1:-}"
+TAG="${2:-}"
+if [[ "$TARGET" != "prod" && "$TARGET" != "dev" ]] || [[ -z "$TAG" ]]; then
+  echo "사용법: $0 <prod|dev> <image-tag>" >&2
+  exit 1
+fi
+
+export TAG
+COMPOSE="docker compose"
+UPSTREAM_FILE="nginx/conf.d/upstream/prod.inc"
+HEALTH_RETRIES="${HEALTH_RETRIES:-40}"   # 40회 x 5초 = 최대 200초 (t3.micro는 기동이 느림)
+HEALTH_INTERVAL="${HEALTH_INTERVAL:-5}"
+PULL="${PULL:-1}"                         # 로컬 테스트 시 PULL=0 (레지스트리에서 받지 않음)
+
+pull() {
+  if [[ "$PULL" == "1" ]]; then
+    $COMPOSE pull "$@"
+  fi
+}
+
+log() { echo "[$(date '+%H:%M:%S')] $*"; }
+
+# nginx 컨테이너 안에서 앱의 /actuator/health 확인 (외부에는 공개되지 않은 경로)
+health_check() {
+  local url="$1"
+  $COMPOSE exec -T nginx wget -q -T 3 -O - "$url" 2>/dev/null | grep -q '"status":"UP"'
+}
+
+wait_healthy() {
+  local url="$1"
+  for ((i = 1; i <= HEALTH_RETRIES; i++)); do
+    if health_check "$url"; then
+      return 0
+    fi
+    sleep "$HEALTH_INTERVAL"
+  done
+  return 1
+}
+
+ensure_nginx() {
+  if [[ ! -f "$UPSTREAM_FILE" ]]; then
+    echo 'set $prod_upstream http://app-prod-blue:8080;' > "$UPSTREAM_FILE"
+  fi
+  $COMPOSE up -d nginx
+}
+
+deploy_dev() {
+  log "dev 배포 시작 (tag=$TAG)"
+  pull app-dev
+  $COMPOSE up -d --force-recreate app-dev
+  if wait_healthy "http://127.0.0.1:8081/dev/health"; then
+    log "dev 배포 완료"
+  else
+    log "dev 헬스 체크 실패. 로그: $COMPOSE logs --tail=100 app-dev" >&2
+    exit 1
+  fi
+}
+
+deploy_prod() {
+  local current next
+  if grep -q "app-prod-green" "$UPSTREAM_FILE"; then
+    current="green"; next="blue"
+  else
+    current="blue"; next="green"
+  fi
+  log "prod 배포 시작 (현재=$current, 새 버전=$next, tag=$TAG)"
+
+  pull "app-prod-$next"
+  $COMPOSE up -d --force-recreate "app-prod-$next"
+
+  # 1) 새 컨테이너가 직접 정상인지 확인
+  if ! wait_healthy "http://app-prod-$next:8080/actuator/health"; then
+    log "새 버전($next) 헬스 체크 실패. 기존 버전($current)을 유지합니다." >&2
+    $COMPOSE logs --tail=100 "app-prod-$next" >&2 || true
+    $COMPOSE stop "app-prod-$next"
+    exit 1
+  fi
+
+  # 2) nginx 전환 (설정 검사 후 reload, 실패하면 되돌림)
+  cp "$UPSTREAM_FILE" "$UPSTREAM_FILE.bak"
+  echo "set \$prod_upstream http://app-prod-$next:8080;" > "$UPSTREAM_FILE"
+  if ! $COMPOSE exec -T nginx nginx -t >/dev/null 2>&1; then
+    mv "$UPSTREAM_FILE.bak" "$UPSTREAM_FILE"
+    log "nginx 설정 오류. 전환을 취소합니다." >&2
+    $COMPOSE stop "app-prod-$next"
+    exit 1
+  fi
+  $COMPOSE exec -T nginx nginx -s reload
+  sleep 2
+
+  # 3) nginx를 거쳐서도 새 버전이 응답하는지 확인
+  if ! wait_healthy "http://127.0.0.1:8081/prod/health"; then
+    log "nginx 경유 확인 실패. 기존 버전($current)으로 되돌립니다." >&2
+    mv "$UPSTREAM_FILE.bak" "$UPSTREAM_FILE"
+    $COMPOSE exec -T nginx nginx -s reload
+    $COMPOSE stop "app-prod-$next"
+    exit 1
+  fi
+  rm -f "$UPSTREAM_FILE.bak"
+
+  # 4) 기존 버전 종료 (이미지는 남겨 두어 빠르게 되돌릴 수 있게 함)
+  $COMPOSE stop "app-prod-$current" 2>/dev/null || true
+  log "prod 배포 완료 ($current → $next)"
+}
+
+ensure_nginx
+if [[ "$TARGET" == "prod" ]]; then
+  deploy_prod
+else
+  deploy_dev
+fi
+
+# 태그 없는 이미지만 정리 (태그가 있는 이전 버전 이미지는 남김)
+docker image prune -f >/dev/null

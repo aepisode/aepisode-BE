@@ -1,0 +1,71 @@
+# 배포 서버(EC2)용 Docker Compose
+# - 외부에 포트를 여는 것은 nginx뿐이다 (80)
+# - prod는 blue/green 두 벌을 번갈아 띄워 무중단 배포한다 (deploy.sh)
+# - 이미지 태그는 deploy.sh가 TAG 환경 변수로 넘긴다
+
+x-app: &app
+  restart: unless-stopped
+  mem_limit: 400m
+  memswap_limit: 800m
+  environment: &app-env
+    TZ: Asia/Seoul
+    # 서버 메모리(약 900MB + 스왑 2GB)에 맞춘 JVM 설정
+    JAVA_TOOL_OPTIONS: >-
+      -XX:+UseSerialGC
+      -XX:MaxRAMPercentage=60
+      -XX:MaxMetaspaceSize=160m
+      -XX:ReservedCodeCacheSize=64m
+      -Xss512k
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  networks: [app]
+
+services:
+  nginx:
+    image: nginx:1.29-alpine
+    container_name: nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+    mem_limit: 64m
+    logging: *logging
+    networks: [app]
+
+  app-prod-blue:
+    <<: *app
+    image: ${IMAGE:-ghcr.io/aepisode/aepisode-be}:${TAG:-latest}
+    container_name: app-prod-blue
+    env_file: ./env/prod.env
+    environment:
+      <<: *app-env
+      SPRING_PROFILES_ACTIVE: prod
+
+  app-prod-green:
+    <<: *app
+    image: ${IMAGE:-ghcr.io/aepisode/aepisode-be}:${TAG:-latest}
+    container_name: app-prod-green
+    env_file: ./env/prod.env
+    environment:
+      <<: *app-env
+      SPRING_PROFILES_ACTIVE: prod
+
+  app-dev:
+    <<: *app
+    image: ${IMAGE:-ghcr.io/aepisode/aepisode-be}:${TAG:-latest}
+    container_name: app-dev
+    env_file: ./env/dev.env
+    mem_limit: 350m
+    memswap_limit: 700m
+    environment:
+      <<: *app-env
+      SPRING_PROFILES_ACTIVE: dev
+
+networks:
+  app:
+    name: aepisode

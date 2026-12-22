@@ -61,3 +61,9 @@ override.tf.json
 *_override.tf.json
 .terraformrc
 terraform.rc
+
+### Deploy (서버에서만 사용) ###
+deploy/env/*.env
+!deploy/env/*.env.example
+deploy/nginx/conf.d/upstream/*.inc
+deploy/nginx/conf.d/upstream/*.bak
