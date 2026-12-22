@@ -27,6 +27,7 @@
 | `terraform/variables.tf` | 입력 변수 (리전, 인스턴스 사양, SSH 허용 IP 등) |
 | `terraform/main.tf` | EC2, 보안 그룹, Key Pair, Elastic IP |
 | `terraform/rds.tf` | RDS PostgreSQL, DB 서브넷 그룹, DB 보안 그룹 |
+| `terraform/alerts.tf` | 이메일 알림(SNS), DB CPU 알람 |
 | `terraform/outputs.tf` | 서버 IP, SSH 접속 명령, DB 주소, DB 비밀번호 Secret ARN |
 | `terraform/user_data.sh` | 서버 초기 설정 스크립트 |
 | `terraform/terraform.tfvars.example` | 변수 예시 (복사해서 `terraform.tfvars`로 사용) |
@@ -107,6 +108,15 @@ docker run --rm -it postgres:18 psql -h <db_endpoint> -U aepisode -d aepisode_pr
 ```sql
 CREATE DATABASE aepisode_dev;
 ```
+
+### CPU 알림
+
+RDS의 t4g 사양은 CPU 크레딧을 다 쓰면 초과분이 과금되고, 이 동작은 끌 수 없습니다. 성능은 제한하지 않고 이메일로 알리기만 합니다.
+
+- DB CPU가 1시간 동안 평균 80% 이상이면 알림
+- CPU 초과 크레딧 요금이 조금이라도 발생하면 알림
+- 알림 이메일은 `terraform.tfvars`의 `alert_email`에만 적습니다(커밋 금지).
+- 최초 `apply` 후 받은 메일함의 **Confirm subscription**을 눌러야 알림이 옵니다.
 
 ### 삭제 보호
 

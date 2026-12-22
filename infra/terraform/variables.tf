@@ -54,3 +54,8 @@ variable "db_allocated_storage" {
   type        = number
   default     = 20
 }
+
+variable "alert_email" {
+  description = "CloudWatch 알람을 받을 이메일 (terraform.tfvars에만 작성, 커밋 금지)"
+  type        = string
+}

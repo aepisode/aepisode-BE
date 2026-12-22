@@ -6,3 +6,6 @@ public_key_path = "~/.ssh/aepisode-ec2.pub"
 
 # SSH 접속을 허용할 IP (/32 = 내 IP 하나). 내 IP 확인: curl -s https://checkip.amazonaws.com
 ssh_allowed_cidrs = ["x.x.x.x/32"]
+
+# 비용·장애 알림을 받을 이메일 (공개 레포이므로 실제 주소는 terraform.tfvars에만)
+alert_email = "you@example.com"
