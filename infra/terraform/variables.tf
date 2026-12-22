@@ -36,3 +36,21 @@ variable "ssh_allowed_cidrs" {
     error_message = "ssh_allowed_cidrs에는 올바른 CIDR(예: 1.2.3.4/32)을 하나 이상 넣어야 합니다."
   }
 }
+
+variable "db_engine_version" {
+  description = "RDS PostgreSQL 메이저 버전 (마이너 버전은 자동 업그레이드)"
+  type        = string
+  default     = "18"
+}
+
+variable "db_instance_class" {
+  description = "RDS 인스턴스 사양"
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "db_allocated_storage" {
+  description = "RDS 스토리지 크기(GB), 자동 증가 없음"
+  type        = number
+  default     = 20
+}
