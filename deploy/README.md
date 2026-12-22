@@ -85,7 +85,7 @@ IMAGE=aepisode-be PULL=0 ./deploy.sh prod local
    ```bash
    # 로컬에서
    ssh-keygen -t ed25519 -f ~/.ssh/aepisode-deploy -C "github-actions-deploy" -N ""
-   # 서버에서: 공개키(~/.ssh/aepisode-deploy.pub 내용)를 ~/.ssh/authorized_keys 에 한 줄 추가
+   # 서버에서: ~/.ssh/authorized_keys 에 'restrict <공개키 내용>' 한 줄 추가 (포워딩, 터미널 할당 차단)
    ```
    개인키(`~/.ssh/aepisode-deploy`) 내용은 `DEPLOY_SSH_KEY` 시크릿에만 넣고, 로컬 파일은 지웁니다.
 2. 앱 전용 DB 사용자를 만듭니다. (RDS 마스터 계정은 앱에서 쓰지 않습니다)
@@ -96,13 +96,13 @@ IMAGE=aepisode-be PULL=0 ./deploy.sh prod local
    CREATE ROLE aepisode_prod_app LOGIN PASSWORD '<강한 비밀번호>';
    REVOKE ALL ON DATABASE aepisode_prod FROM PUBLIC;
    GRANT CONNECT, TEMPORARY ON DATABASE aepisode_prod TO aepisode_prod_app;
-   ALTER SCHEMA public OWNER TO aepisode_prod_app;
+   GRANT USAGE, CREATE ON SCHEMA public TO aepisode_prod_app;
 
    -- 마스터 계정으로 aepisode_dev 에 접속해서 실행
    CREATE ROLE aepisode_dev_app LOGIN PASSWORD '<다른 강한 비밀번호>';
    REVOKE ALL ON DATABASE aepisode_dev FROM PUBLIC;
    GRANT CONNECT, TEMPORARY ON DATABASE aepisode_dev TO aepisode_dev_app;
-   ALTER SCHEMA public OWNER TO aepisode_dev_app;
+   GRANT USAGE, CREATE ON SCHEMA public TO aepisode_dev_app;
    ```
    - prod 사용자는 dev DB에, dev 사용자는 prod DB에 접속할 수 없습니다.
    - 이 비밀번호는 `env/*.env`에만 넣고 다른 곳에 적지 않습니다.
