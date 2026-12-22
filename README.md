@@ -44,6 +44,7 @@ org.sopt.aepisode
 ├── AepisodeApplication.java
 ├── global
 │   ├── config
+│   ├── entity
 │   ├── response
 │   └── exception
 └── {도메인}
@@ -58,6 +59,7 @@ org.sopt.aepisode
 | --- | --- |
 | `global` | 여러 도메인에서 사용하는 공통 코드 |
 | `global/config` | JPA Auditing 등 공통 설정 |
+| `global/entity` | 공통 엔티티 `BaseTimeEntity` (생성·수정 시각) |
 | `global/response` | 공통 응답 객체 `BaseResponse` |
 | `global/exception` | 에러 코드, 공통 예외, `GlobalExceptionHandler` |
 | `main/resources/db/migration` | Flyway 마이그레이션 SQL |
