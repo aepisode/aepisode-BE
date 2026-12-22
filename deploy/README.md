@@ -117,3 +117,12 @@ IMAGE=aepisode-be PULL=0 ./deploy.sh prod local
 4. GHCR 패키지를 Public으로 바꿉니다. 새 패키지는 처음에 Private로 만들어져서, 그대로 두면 서버가 이미지를 받지 못해 첫 배포가 실패합니다(기존 버전에는 영향 없음).
    - 순서: CD 워크플로가 처음 실행되어 이미지를 푸시 → GitHub → Packages → `aepisode-be` → Package settings → Change visibility → Public → 실패한 배포 job을 Re-run
    - Public이면 서버에 GHCR 로그인 정보(토큰)를 둘 필요가 없습니다. 레포가 공개라 이미지 공개도 문제없고, 이미지에는 비밀 값이 들어가지 않습니다.
+
+### 환경 변수 추가
+
+1. 공유받은 pem으로 서버에 접속합니다. (`ssh -i aepisode-ec2.pem ubuntu@<서버 IP>`)
+2. `~/aepisode/deploy/env/`의 `dev.env`, `prod.env`에 값을 추가합니다.
+3. 그다음 PR을 머지합니다. 배포될 때 새 값이 적용됩니다.
+
+- `env/*.env.example`에는 변수 이름만 추가하고, 실제 값은 레포에 올리지 않습니다.
+- 값이 없으면 앱이 켜지지 않아 배포가 실패합니다. (기존 버전은 유지)
