@@ -84,6 +84,11 @@ resource "aws_instance" "app" {
     http_tokens   = "required"
   }
 
+  # CPU 크레딧을 다 쓰면 느려질 뿐, 초과 요금은 나오지 않도록 (기본값 unlimited는 초과분 과금)
+  credit_specification {
+    cpu_credits = "standard"
+  }
+
   root_block_device {
     volume_type           = "gp3"
     volume_size           = var.root_volume_size
