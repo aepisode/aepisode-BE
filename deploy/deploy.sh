@@ -21,7 +21,13 @@ PULL="${PULL:-1}"                         # 로컬 테스트 시 PULL=0 (레지�
 
 pull() {
   if [[ "$PULL" == "1" ]]; then
-    $COMPOSE pull "$@"
+    if ! $COMPOSE pull "$@"; then
+      echo "이미지를 받지 못했습니다 (${IMAGE:-ghcr.io/aepisode/aepisode-be}:$TAG)." >&2
+      echo "- 태그가 맞는지, GHCR 패키지(aepisode-be)가 Public인지 확인하세요." >&2
+      echo "- 새 패키지는 처음에 Private로 만들어집니다: GitHub → Packages → aepisode-be → Package settings → Change visibility → Public" >&2
+      echo "기존 버전은 그대로 유지됩니다." >&2
+      exit 1
+    fi
   fi
 }
 
@@ -136,5 +142,8 @@ else
   deploy_dev
 fi
 
-# 태그 없는 이미지만 정리 (태그가 있는 이전 버전 이미지는 남김)
+# 디스크 정리: 앱 이미지는 최근 3개(현재 prod, 직전 prod, dev)만 남기고 지운다
+# 실행 중인 컨테이너가 쓰는 이미지는 docker가 지우지 않는다
+IMAGE_REPO="${IMAGE:-ghcr.io/aepisode/aepisode-be}"
+docker images "$IMAGE_REPO" --format '{{.Repository}}:{{.Tag}}' | tail -n +4 | xargs -r docker rmi >/dev/null 2>&1 || true
 docker image prune -f >/dev/null
