@@ -21,7 +21,7 @@ public enum CommonErrorCode implements ErrorCode {
 	INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "401_004", "인증 정보가 올바르지 않습니다."),
 	INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "401_005", "재발급 토큰이 유효하지 않습니다."),
 	INVALID_ACCESS_TOKEN(HttpStatus.UNAUTHORIZED, "401_006", "접근 토큰이 유효하지 않습니다."),
-	INVALID_TOKEN(HttpStatus.UNAUTHORIZED, "401_007", "토큰이 생성되지 않았습니다."),
+	TOKEN_NOT_CREATED(HttpStatus.UNAUTHORIZED, "401_007", "토큰이 생성되지 않았습니다."),
 	INVALID_LOGIN(HttpStatus.UNAUTHORIZED, "401_008", "로그인이 필요합니다."),
 	REFRESH_TOKEN_MISMATCH(HttpStatus.UNAUTHORIZED, "401_009", "저장된 리프레시 토큰과 일치하지 않습니다."),
 	EXPIRED_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "401_010", "리프레시 토큰이 만료되었습니다."),
