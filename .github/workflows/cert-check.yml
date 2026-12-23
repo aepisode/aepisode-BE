@@ -1,0 +1,58 @@
+name: HTTPS 인증서 확인
+
+# 서버 HTTPS 인증서(Let's Encrypt, 6일짜리)의 남은 기간을 매일 확인한다
+# - 남은 기간이 3일 이하이거나 HTTPS 응답이 없으면 실패한다 → GitHub가 실패 메일을 보낸다
+# - 저장소 변수 HTTPS_CHECK가 true일 때만 확인한다 (인증서를 받기 전에는 건너뜀)
+# - 서버 주소는 로그에 남기지 않는다
+# GitHub 예약 실행의 한계
+# - 기본 브랜치(develop)의 이 파일로만 돌고, 정시보다 늦게 돌거나 가끔 빠질 수 있다
+# - 공개 저장소에 60일 동안 활동이 없으면 예약 실행이 꺼진다 (Actions 탭에서 다시 켜야 함)
+# - 실패 메일은 이 파일의 cron 줄을 마지막으로 바꾼 사람에게 간다
+
+on:
+  schedule:
+    - cron: "17 0 * * *"   # 매일 09:17 (KST)
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 확인 대상 여부
+        id: gate
+        env:
+          HTTPS_CHECK: ${{ vars.HTTPS_CHECK }}
+        run: |
+          if [ "$HTTPS_CHECK" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "HTTPS_CHECK 변수가 true가 아니라 건너뜁니다 (인증서 발급 전)."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 인증서 남은 기간 확인
+        if: steps.gate.outputs.run == 'true'
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          MIN_DAYS: "3"
+        run: |
+          set -euo pipefail
+          if [ -z "$HOST" ]; then
+            echo "::error::DEPLOY_HOST 시크릿이 없습니다."
+            exit 1
+          fi
+          cert="$(echo | timeout 15 openssl s_client -connect "$HOST:443" 2>/dev/null | openssl x509 2>/dev/null || true)"
+          if [ -z "$cert" ]; then
+            echo "::error::HTTPS(443)에서 인증서를 받지 못했습니다. 서버에서 인증서와 nginx 상태를 확인하세요."
+            exit 1
+          fi
+          end="$(echo "$cert" | openssl x509 -noout -enddate | cut -d= -f2)"
+          left=$(( ( $(date -d "$end" +%s) - $(date +%s) ) / 3600 ))
+          echo "만료: $end (남은 시간 ${left}시간)"
+          if [ "$left" -lt $(( MIN_DAYS * 24 )) ]; then
+            echo "::error::인증서가 ${MIN_DAYS}일 안에 만료됩니다. 자동 갱신이 실패하고 있는지 서버에서 확인하세요 (sudo certbot renew --dry-run)."
+            exit 1
+          fi
