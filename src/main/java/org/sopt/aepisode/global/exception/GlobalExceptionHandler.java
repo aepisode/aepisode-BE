@@ -195,7 +195,8 @@ public class GlobalExceptionHandler {
 			"Unexpected server error: {} {} ({})",
 			request.getMethod(),
 			request.getRequestURI(),
-			exception.getClass().getSimpleName()
+			exception.getClass().getSimpleName(),
+			exception
 		);
 	}
 }
