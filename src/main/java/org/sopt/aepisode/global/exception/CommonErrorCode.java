@@ -38,7 +38,11 @@ public enum CommonErrorCode implements ErrorCode {
 	POST_TYPE_NOT_FOUND(HttpStatus.NOT_FOUND, "404_004", "게시글 타입을 찾을 수 없습니다."),
 	COMMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "404_005", "요청한 댓글을 찾을 수 없습니다."),
 
+	METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "405_000", "지원하지 않는 HTTP 메서드입니다."),
+
 	DUPLICATE_EMAIL(HttpStatus.CONFLICT, "409_001", "이미 사용 중인 이메일입니다."),
+
+	UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "415_000", "지원하지 않는 미디어 타입입니다."),
 
 	INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "500_000", "서버 내부 오류입니다.");
 
