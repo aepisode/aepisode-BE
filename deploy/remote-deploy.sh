@@ -26,9 +26,9 @@ REMOTE_DIR="aepisode/deploy"
 ssh "${SSH_OPTS[@]}" "$REMOTE" "mkdir -p $REMOTE_DIR/nginx/conf.d/upstream $REMOTE_DIR/env $REMOTE_DIR/.incoming/nginx"
 
 # 서버에만 있는 env/*.env, upstream/prod.inc 는 덮어쓰지 않는다
-scp "${SSH_OPTS[@]}" docker-compose.yml deploy.sh "$REMOTE:$REMOTE_DIR/"
+scp "${SSH_OPTS[@]}" docker-compose.yml deploy.sh https.sh "$REMOTE:$REMOTE_DIR/"
 # nginx 설정은 바로 덮어쓰지 않고, deploy.sh가 검사한 뒤 적용한다
-scp "${SSH_OPTS[@]}" nginx/nginx.conf nginx/conf.d/default.conf "$REMOTE:$REMOTE_DIR/.incoming/nginx/"
+scp "${SSH_OPTS[@]}" nginx/nginx.conf nginx/conf.d/default.conf nginx/conf.d/app.inc nginx/https.conf "$REMOTE:$REMOTE_DIR/.incoming/nginx/"
 
 # 서버에서 배포 실행. 실패하면 이 스크립트도 실패로 끝난다 (prod는 기존 버전 유지, dev는 이전 이미지로 되돌림)
-ssh "${SSH_OPTS[@]}" "$REMOTE" "cd $REMOTE_DIR && chmod +x deploy.sh && IMAGE='$IMAGE' ./deploy.sh $TARGET $TAG"
+ssh "${SSH_OPTS[@]}" "$REMOTE" "cd $REMOTE_DIR && chmod +x deploy.sh https.sh && IMAGE='$IMAGE' ./deploy.sh $TARGET $TAG"

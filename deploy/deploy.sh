@@ -89,6 +89,9 @@ pull() {
 
 log() { echo "[$(date '+%H:%M:%S')] $*"; }
 
+# HTTPS 켜기/끄기 (https_select)
+source ./https.sh
+
 # nginx 컨테이너 안에서 앱의 /actuator/health 확인 (외부에는 공개되지 않은 경로)
 health_check() {
   local url="$1"
@@ -110,7 +113,7 @@ wait_healthy() {
 # 파일은 같은 자리에 덮어써서(inode 유지) 컨테이너가 새 내용을 보게 한다
 # 검사에 실패하면 이전 설정으로 되돌리고, 앱은 건드리지 않고 실패로 끝낸다
 INCOMING="${INCOMING:-.incoming/nginx}"
-NGINX_FILES=("nginx/nginx.conf" "nginx/conf.d/default.conf")
+NGINX_FILES=("nginx/nginx.conf" "nginx/conf.d/default.conf" "nginx/conf.d/app.inc" "nginx/https.conf")
 BACKUP_DIR=".nginx-backup"
 
 install_nginx_config() {
@@ -142,6 +145,8 @@ ensure_nginx() {
     echo 'set $prod_upstream http://app-prod-blue:8080;' > "$UPSTREAM_FILE"
   fi
   install_nginx_config
+  # 인증서가 있으면 HTTPS를 켜고, 없으면 HTTP만 쓴다 (인증서 문제로 배포가 막히지 않게)
+  https_select
 
   # 실행 중인 nginx와 상관없이 같은 마운트로 일회용 컨테이너를 띄워 설정을 검사한다
   if ! $COMPOSE run --rm --no-deps -T nginx nginx -t >/dev/null 2>"$BACKUP_DIR.err"; then
@@ -153,11 +158,9 @@ ensure_nginx() {
   fi
   rm -f "$BACKUP_DIR.err"
 
-  if [[ -n "$($COMPOSE ps -q --status running nginx 2>/dev/null)" ]]; then
-    $COMPOSE exec -T nginx nginx -s reload
-  else
-    $COMPOSE up -d nginx
-  fi
+  # compose 정의(포트·폴더 연결)가 바뀌었을 때만 nginx를 다시 만들고(몇 초 끊김), 아니면 그대로 둔 채 설정만 다시 읽는다
+  $COMPOSE up -d --no-deps nginx
+  $COMPOSE exec -T nginx nginx -s reload
 }
 
 deploy_dev() {
