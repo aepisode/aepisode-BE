@@ -93,28 +93,38 @@ IMAGE=aepisode-be PULL=0 ./deploy.sh prod prod-local
 - 배포 직전에 브랜치의 최신 커밋인지 확인합니다. 빌드가 늦게 끝난 이전 커밋은 배포하지 않습니다.
 - 배포가 실패하면 워크플로도 실패로 표시됩니다. prod는 기존 버전을 유지하고, dev는 이전 이미지로 되돌립니다.
 
-### GitHub Secrets (Settings → Secrets and variables → Actions)
+### GitHub Secrets
+
+레포 시크릿 (Settings → Secrets and variables → Actions)
 
 | 이름 | 내용 |
 | --- | --- |
 | `DEPLOY_HOST` | 서버 공인 IP |
-| `DEPLOY_SSH_KEY` | 배포 전용 SSH 개인키 (팀원에게 나눠 준 pem과 다른 키) |
 | `DEPLOY_KNOWN_HOSTS` | 서버 호스트 키 (`ssh-keyscan -t ed25519 <서버 IP>` 결과) |
-
 | `AWS_ROLE_ARN` | ECR에 올릴 때 쓰는 역할 (`terraform output github_actions_role_arn`) |
 | `ECR_REGISTRY` | ECR 레지스트리 주소 (`terraform output ecr_registry`) |
 
+환경 시크릿 (Settings → Environments → 환경 선택 → Environment secrets)
+
+| 환경 | 사용 브랜치 | 이름 | 내용 |
+| --- | --- | --- | --- |
+| `development` | `develop` | `DEPLOY_SSH_KEY` | dev 배포 전용 SSH 개인키 |
+| `production` | `main` (승인 필요) | `DEPLOY_SSH_KEY` | prod 배포 전용 SSH 개인키 |
+
+- 배포 키는 dev와 prod를 나눠서, dev 배포 job은 prod 키를 꺼낼 수 없습니다. 두 키 모두 팀원에게 나눠 준 pem과 다른 키입니다.
+- 같은 이름의 레포 시크릿이 있으면 환경 시크릿이 없을 때 레포 시크릿이 대신 쓰입니다. 그래서 `DEPLOY_SSH_KEY`는 레포 시크릿으로 두지 않습니다.
 - AWS 키(액세스 키)는 어디에도 등록하지 않습니다. `AWS_ROLE_ARN`, `ECR_REGISTRY`는 비밀번호는 아니지만 계정 번호가 들어 있어 로그에 가려지도록 시크릿으로 둡니다.
 
 ### 서버 최초 준비 (1회)
 
-1. 배포 전용 키를 만들고 공개키를 서버에 등록합니다.
+1. dev, prod 배포 전용 키를 하나씩 만들고 공개키를 서버에 등록합니다.
    ```bash
    # 로컬에서
-   ssh-keygen -t ed25519 -f ~/.ssh/aepisode-deploy -C "github-actions-deploy" -N ""
-   # 서버에서: ~/.ssh/authorized_keys 에 'restrict <공개키 내용>' 한 줄 추가 (포워딩, 터미널 할당 차단. 명령 실행 권한은 팀원 pem과 같으니 유출에 주의)
+   ssh-keygen -t ed25519 -f ~/.ssh/aepisode-deploy-dev -C "github-actions-deploy-dev" -N ""
+   ssh-keygen -t ed25519 -f ~/.ssh/aepisode-deploy-prod -C "github-actions-deploy-prod" -N ""
+   # 서버에서: ~/.ssh/authorized_keys 에 키마다 'restrict <공개키 내용>' 한 줄씩 추가 (포워딩, 터미널 할당 차단. 명령 실행 권한은 팀원 pem과 같으니 유출에 주의)
    ```
-   개인키(`~/.ssh/aepisode-deploy`) 내용은 `DEPLOY_SSH_KEY` 시크릿에만 넣고, 로컬 파일은 지웁니다.
+   각 개인키 내용은 해당 환경의 `DEPLOY_SSH_KEY` 시크릿에만 넣고, 로컬 파일은 안전한 곳에 따로 보관하거나 지웁니다.
 2. 앱 전용 DB 사용자를 만듭니다. (RDS 마스터 계정은 앱에서 쓰지 않습니다)
    - 마스터 비밀번호는 Secrets Manager가 7일마다 자동으로 바꿉니다. 앱이 마스터 계정을 쓰면 비밀번호가 바뀌는 순간 접속이 끊깁니다.
    - 그래서 DB마다 전용 사용자를 하나씩 만들고, 자기 DB에만 권한을 줍니다. (Flyway 마이그레이션을 위해 자기 DB의 테이블 생성·변경 권한 포함)
