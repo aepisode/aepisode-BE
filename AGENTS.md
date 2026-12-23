@@ -217,7 +217,7 @@ org.sopt.aepisode
 ### Exception Handling
 
 - 비즈니스 규칙 위반 시 해당 에러 코드를 담아 `BusinessException`을 던진다. 컨트롤러마다 실패 응답을 직접 조립하지 않는다.
-- `GlobalExceptionHandler`에서 `ErrorCode.getHttpStatus()`와 응답 본문의 코드가 일치하도록 처리한다.
+- `GlobalExceptionHandler`에서 `ErrorCode.getHttpStatus()`를 실제 HTTP 응답 상태로 사용하고, `ErrorCode.getCode()`를 응답 본문의 `error.code`에 설정한다.
 - 입력값 검증 실패는 400, 컨트롤러 반환값 검증 실패는 500으로 구분한다.
 - 요청 DTO의 검증 애노테이션에는 `message` 속성을 명시하고 검증 대상 항목과 실패 사유를 한글로 작성한다.
     - 예: `@NotBlank(message = "아이 이름을 입력해 주세요.")`
