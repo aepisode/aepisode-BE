@@ -1,7 +1,7 @@
 name: HTTPS 인증서 확인
 
 # 서버 HTTPS 인증서(Let's Encrypt, 6일짜리)의 남은 기간을 매일 확인한다
-# - 남은 기간이 3일 이하이거나 HTTPS 응답이 없으면 실패한다 → GitHub가 실패 메일을 보낸다
+# - 남은 기간이 3일 이하이거나, HTTPS 응답이 없거나, 신뢰할 수 없는 인증서(테스트용, 다른 주소용 등)면 실패한다 → GitHub가 실패 메일을 보낸다
 # - 저장소 변수 HTTPS_CHECK가 true일 때만 확인한다 (인증서를 받기 전에는 건너뜀)
 # - 서버 주소는 로그에 남기지 않는다
 # GitHub 예약 실행의 한계
@@ -44,9 +44,17 @@ jobs:
             echo "::error::DEPLOY_HOST 시크릿이 없습니다."
             exit 1
           fi
-          cert="$(echo | timeout 15 openssl s_client -connect "$HOST:443" 2>/dev/null | openssl x509 2>/dev/null || true)"
+          out="$(echo | timeout 15 openssl s_client -connect "$HOST:443" -verify_ip "$HOST" \
+            -CAfile "${CA_FILE:-/etc/ssl/certs/ca-certificates.crt}" 2>/dev/null || true)"
+          cert="$(echo "$out" | openssl x509 2>/dev/null || true)"
           if [ -z "$cert" ]; then
             echo "::error::HTTPS(443)에서 인증서를 받지 못했습니다. 서버에서 인증서와 nginx 상태를 확인하세요."
+            exit 1
+          fi
+          # 공인 인증 기관 체인과 서버 IP가 맞는지 확인 (staging 인증서나 다른 주소용 인증서면 실패)
+          verify="$(echo "$out" | grep -m1 'Verify return code:' | sed 's/.*Verify return code: //')"
+          if [ "$verify" != "0 (ok)" ]; then
+            echo "::error::신뢰할 수 없는 인증서입니다 ($verify). 서버의 인증서를 확인하세요."
             exit 1
           fi
           end="$(echo "$cert" | openssl x509 -noout -enddate | cut -d= -f2)"
