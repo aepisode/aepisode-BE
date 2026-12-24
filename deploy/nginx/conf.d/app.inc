@@ -7,9 +7,12 @@ set $dev_upstream http://app-dev:8080;
 
 proxy_set_header Host $host;
 proxy_set_header X-Real-IP $remote_addr;
-proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+# 앱 앞의 프록시는 이 nginx 하나라서, 클라이언트가 보낸 값은 모두 덮어쓰거나 지운다 (빈 값이면 헤더를 보내지 않는다)
+# 앱은 이 헤더로 요청 주소와 클라이언트 IP를 정한다 (forward-headers-strategy: framework)
+proxy_set_header X-Forwarded-For $remote_addr;
 proxy_set_header X-Forwarded-Proto $scheme;
-# 클라이언트가 보낸 값은 덮어쓴다 (빈 값이면 헤더를 보내지 않는다)
+proxy_set_header Forwarded "";
+proxy_set_header X-Forwarded-Ssl "";
 proxy_set_header X-Forwarded-Host $host;
 proxy_set_header X-Forwarded-Port $server_port;
 proxy_set_header X-Forwarded-Prefix $forwarded_prefix;
