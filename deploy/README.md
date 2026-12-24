@@ -26,7 +26,7 @@
 | `env/prod.env` | `env/prod.env.example`을 복사해 실제 값 입력 |
 | `env/dev.env` | `env/dev.env.example`을 복사해 실제 값 입력 |
 | `nginx/conf.d/upstream/prod.inc` | `deploy.sh`가 자동 생성 (현재 prod 색) |
-| `nginx/conf.d/https.conf` | `deploy.sh`·`https.sh`가 인증서가 있을 때만 `nginx/https.conf`를 복사 |
+| `nginx/conf.d/https/https.conf` | `deploy.sh`·`https.sh`가 인증서가 있을 때만 `nginx/https.conf`를 복사 |
 | `/etc/letsencrypt` (서버 폴더) | certbot이 만드는 인증서. 레포에 절대 넣지 않음 |
 
 ## 🔁 배포
@@ -79,7 +79,9 @@ cd ~/aepisode/deploy
 docker build -t aepisode-be:local .
 cd deploy
 # env/prod.env, env/dev.env를 로컬 DB 값으로 만든 뒤
-IMAGE=aepisode-be PULL=0 ./deploy.sh prod prod-local
+# 인증서 폴더는 로컬 폴더로 바꿔서 실행 (기본값 /etc/letsencrypt는 맥에서 연결할 수 없음)
+mkdir -p /tmp/aepisode-le /tmp/aepisode-acme
+LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-be PULL=0 ./deploy.sh prod prod-local
 ```
 
 ## 🤖 자동 배포 (GitHub Actions, `.github/workflows/cd.yml`)
@@ -162,12 +164,23 @@ IMAGE=aepisode-be PULL=0 ./deploy.sh prod prod-local
    - 도우미는 EC2 역할로 그때그때 ECR 로그인 토큰을 받아 씁니다. `deploy.sh`가 이 폴더 전용 docker 설정(`deploy/.docker/config.json`)에 "ECR은 도우미 사용"만 적고, 토큰 캐시도 꺼서 서버에 로그인 정보가 남지 않습니다.
    - EC2 메타데이터 hop 제한이 1이라 앱 컨테이너는 이 역할을 쓸 수 없습니다.
 
+### 환경 변수 추가
+
+1. 공유받은 pem으로 서버에 접속합니다. (`ssh -i aepisode-ec2.pem ubuntu@<서버 IP>`)
+2. `~/aepisode/deploy/env/`의 `dev.env`, `prod.env`에 값을 추가합니다.
+3. 그다음 PR을 머지합니다. 배포될 때 새 값이 적용됩니다.
+
+- `env/*.env.example`에는 변수 이름만 추가하고, 실제 값은 레포에 올리지 않습니다.
+- 값이 없으면 앱이 켜지지 않아 배포가 실패합니다. (기존 버전은 유지)
+
 ## 🔐 HTTPS (IP 인증서)
 
 도메인 없이 서버 IP로 Let's Encrypt 인증서를 받습니다. IP 인증서는 **6일짜리**라 자동 갱신이 꼭 돌아야 합니다.
 
 - 인증서는 서버의 `/etc/letsencrypt`에만 있습니다. nginx 컨테이너는 이 폴더를 읽기 전용으로 연결해 씁니다.
-- `nginx/https.conf`는 그대로는 쓰이지 않습니다. `deploy.sh`(배포 때)와 `https.sh`(인증서를 받거나 갱신한 뒤)가 인증서로 nginx 검사를 통과할 때만 `conf.d/https.conf`로 복사해 443을 켭니다.
+- `nginx/https.conf`는 그대로는 쓰이지 않습니다. `deploy.sh`(배포 때)와 `https.sh`(인증서를 받거나 갱신한 뒤)가 인증서로 nginx 검사를 통과할 때만 `conf.d/https/https.conf`로 복사해 443을 켭니다.
+- 인증서 문제(없음, 깨짐, 키 불일치)면 HTTP만 켜고 배포는 그대로 진행합니다. HTTPS가 켜져 있다가 꺼지면 배포 로그에 경고가 남습니다. 인증서가 아닌 nginx 설정 오류는 지금처럼 배포를 실패로 끝내고 이전 설정(HTTPS 포함)을 유지합니다.
+- `conf.d/https/`는 `default.conf`가 읽기 때문에, 이 기능 이전 버전으로 되돌려도 남은 HTTPS 설정 때문에 배포가 막히지 않습니다.
 - HTTP(80)는 당분간 그대로 둡니다. 앱이 모두 HTTPS로 옮긴 뒤 HTTP → HTTPS 이동을 켤 예정입니다.
 
 ### 처음 발급 (1회, 서버에서)
@@ -215,12 +228,3 @@ sudo certbot certonly --webroot -w /var/www/certbot \
 
 - 인증서가 없거나 깨져 있으면 다음 배포(또는 `./https.sh`)에서 HTTPS가 꺼지고 HTTP만 남습니다. 배포는 막히지 않습니다.
 - 다시 발급한 뒤 `~/aepisode/deploy/https.sh`를 실행하면 HTTPS가 켜집니다.
-
-### 환경 변수 추가
-
-1. 공유받은 pem으로 서버에 접속합니다. (`ssh -i aepisode-ec2.pem ubuntu@<서버 IP>`)
-2. `~/aepisode/deploy/env/`의 `dev.env`, `prod.env`에 값을 추가합니다.
-3. 그다음 PR을 머지합니다. 배포될 때 새 값이 적용됩니다.
-
-- `env/*.env.example`에는 변수 이름만 추가하고, 실제 값은 레포에 올리지 않습니다.
-- 값이 없으면 앱이 켜지지 않아 배포가 실패합니다. (기존 버전은 유지)
