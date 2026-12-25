@@ -1,5 +1,5 @@
 # 배포 서버(EC2)용 Docker Compose
-# - 외부에 포트를 여는 것은 nginx뿐이다 (80)
+# - 외부에 포트를 여는 것은 nginx뿐이다 (80, 443)
 # - prod는 blue/green 두 벌을 번갈아 띄워 무중단 배포한다 (deploy.sh)
 # - 이미지 주소와 태그는 deploy.sh가 IMAGE, TAG 환경 변수로 넘긴다 (ECR 주소는 레포에 두지 않음)
 
@@ -30,9 +30,15 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
+      # 443은 인증서가 있을 때만 nginx가 받는다 (deploy.sh, https.sh)
+      - "443:443"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      # 인증서 폴더 전체를 연결한다 (live/의 링크가 archive/를 가리키므로, 갱신된 인증서도 그대로 보인다)
+      - ${LETSENCRYPT_DIR:-/etc/letsencrypt}:/etc/letsencrypt:ro
+      # 인증서 발급·갱신 확인 파일 (certbot --webroot)
+      - ${ACME_WEBROOT:-/var/www/certbot}:/var/www/certbot:ro
     mem_limit: 64m
     logging: *logging
     networks: [app]

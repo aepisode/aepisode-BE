@@ -1,3 +1,8 @@
+server:
+  # nginx가 보낸 X-Forwarded-* 헤더로 요청 주소를 만든다 (/dev 경로, 스웨거 서버 주소)
+  # 앱 포트는 외부에 열려 있지 않고, nginx가 이 헤더들을 직접 채우거나 지우므로(app.inc) 이 값을 믿을 수 있다
+  forward-headers-strategy: framework
+
 spring:
   application:
     name: aepisode

@@ -6,7 +6,7 @@
 
 | 컨테이너 | 역할 | 메모리 제한 |
 | --- | --- | --- |
-| `nginx` | 외부 요청을 받아 전달 (`/` → prod, `/dev/` → dev), 80 포트만 공개 | 64MB |
+| `nginx` | 외부 요청을 받아 전달 (`/` → prod, `/dev/` → dev), 80·443 포트만 공개 | 64MB |
 | `app-prod-blue` / `app-prod-green` | 운영 앱 컨테이너 자리 2개. 평소엔 하나만 켜져 있고, 배포할 때 잠깐 둘 다 켜졌다가 새 버전만 남음 (무중단 배포) | 각 400MB |
 | `app-dev` | 개발 서버 | 350MB |
 
@@ -15,6 +15,8 @@
   - ECR 주소(계정 번호 포함)는 레포에 적지 않습니다. GitHub Secret `ECR_REGISTRY`와 서버의 `deploy/.image`에만 있습니다.
 - DB: RDS PostgreSQL (`aepisode_prod`, `aepisode_dev`), SSL 연결
 - actuator(`/actuator/**`)는 외부에 공개하지 않습니다. 헬스 체크는 nginx 컨테이너 안에서만 합니다.
+- 스웨거는 dev에서만 켭니다: `/dev/swagger-ui/index.html`. 운영(prod)에서는 꺼져 있습니다.
+- HTTPS는 서버에 인증서가 있을 때만 켜집니다. 아래 [HTTPS](#-https-ip-인증서) 참고
 - 로그는 컨테이너당 10MB × 3개까지만 보관합니다.
 
 ## 🔒 서버에만 두는 파일 (절대 커밋 금지)
@@ -24,6 +26,8 @@
 | `env/prod.env` | `env/prod.env.example`을 복사해 실제 값 입력 |
 | `env/dev.env` | `env/dev.env.example`을 복사해 실제 값 입력 |
 | `nginx/conf.d/upstream/prod.inc` | `deploy.sh`가 자동 생성 (현재 prod 색) |
+| `nginx/conf.d/https/https.conf` | `deploy.sh`·`https.sh`가 인증서가 있을 때만 `nginx/https.conf`를 복사 |
+| `/etc/letsencrypt` (서버 폴더) | certbot이 만드는 인증서. 레포에 절대 넣지 않음 |
 
 ## 🔁 배포
 
@@ -49,7 +53,7 @@ cd deploy
 3. 헬스 체크 실패 시 기억해 둔 이전 이미지로 다시 띄우고, 배포는 실패로 처리
    - 첫 배포라 이전 이미지가 없으면 dev를 중지하고 실패로 끝냄
 
-배포할 때마다(dev, prod 모두) nginx 설정을 먼저 검사한 뒤 적용(reload)합니다. 설정에 오류가 있으면 이전 설정으로 되돌리고, 앱은 건드리지 않고 배포를 실패로 끝냅니다.
+배포할 때마다(dev, prod 모두) nginx 설정을 먼저 검사한 뒤 적용(reload)합니다. 이때 인증서가 있으면 HTTPS를 켜고, 없거나 쓸 수 없으면 HTTP만 켭니다 (인증서 문제로 배포가 막히지 않음). nginx 컨테이너는 compose 정의(포트·폴더 연결)가 바뀌었을 때만 다시 만들어지고, 이때 몇 초 끊깁니다. 설정에 오류가 있으면 이전 설정으로 되돌리고, 앱은 건드리지 않고 배포를 실패로 끝냅니다.
 
 동시에 두 배포가 시작되면 서버에서 잠금(flock)으로 순서대로 처리합니다. 앞 배포가 10분 넘게 끝나지 않으면 뒤 배포는 아무것도 바꾸지 않고 실패합니다.
 
@@ -75,7 +79,9 @@ cd ~/aepisode/deploy
 docker build -t aepisode-be:local .
 cd deploy
 # env/prod.env, env/dev.env를 로컬 DB 값으로 만든 뒤
-IMAGE=aepisode-be PULL=0 ./deploy.sh prod prod-local
+# 인증서 폴더는 로컬 폴더로 바꿔서 실행 (기본값 /etc/letsencrypt는 맥에서 연결할 수 없음)
+mkdir -p /tmp/aepisode-le /tmp/aepisode-acme
+LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-be PULL=0 ./deploy.sh prod prod-local
 ```
 
 ## 🤖 자동 배포 (GitHub Actions, `.github/workflows/cd.yml`)
@@ -166,3 +172,59 @@ IMAGE=aepisode-be PULL=0 ./deploy.sh prod prod-local
 
 - `env/*.env.example`에는 변수 이름만 추가하고, 실제 값은 레포에 올리지 않습니다.
 - 값이 없으면 앱이 켜지지 않아 배포가 실패합니다. (기존 버전은 유지)
+
+## 🔐 HTTPS (IP 인증서)
+
+도메인 없이 서버 IP로 Let's Encrypt 인증서를 받습니다. IP 인증서는 **6일짜리**라 자동 갱신이 꼭 돌아야 합니다.
+
+- 인증서는 서버의 `/etc/letsencrypt`에만 있습니다. nginx 컨테이너는 이 폴더를 읽기 전용으로 연결해 씁니다.
+- `nginx/https.conf`는 그대로는 쓰이지 않습니다. `deploy.sh`(배포 때)와 `https.sh`(인증서를 받거나 갱신한 뒤)가 인증서로 nginx 검사를 통과할 때만 `conf.d/https/https.conf`로 복사해 443을 켭니다.
+- 인증서 문제(없음, 깨짐, 키 불일치)면 HTTP만 켜고 배포는 그대로 진행합니다. HTTPS가 켜져 있다가 꺼지면 배포 로그에 경고가 남습니다. 인증서가 아닌 nginx 설정 오류는 지금처럼 배포를 실패로 끝내고 이전 설정(HTTPS 포함)을 유지합니다.
+- `conf.d/https/`는 `default.conf`가 읽기 때문에, 이 기능 이전 버전으로 되돌려도 남은 HTTPS 설정 때문에 배포가 막히지 않습니다.
+- HTTP(80)는 당분간 그대로 둡니다. 앱이 모두 HTTPS로 옮긴 뒤 HTTP → HTTPS 이동을 켤 예정입니다.
+
+### 처음 발급 (1회, 서버에서)
+
+먼저 이 내용이 들어간 버전으로 배포가 한 번 돼 있어야 합니다 (443 포트, 확인용 경로).
+
+```bash
+# 1) certbot 설치 (apt 버전은 IP 인증서를 지원하지 않음, 5.4 이상 필요)
+sudo snap install --classic certbot
+sudo ln -sf /snap/bin/certbot /usr/bin/certbot
+certbot --version
+
+# 2) 갱신 후 nginx 반영 훅 설치
+sudo install -D -m 755 -o root -g root ~/aepisode/deploy/certbot/reload-nginx.sh \
+  /etc/letsencrypt/renewal-hooks/deploy/aepisode-reload-nginx.sh
+
+# 3) 테스트 서버(staging)로 먼저 발급해 보기 (발급 제한에 걸리지 않음)
+sudo mkdir -p /var/www/certbot
+sudo certbot certonly --staging --webroot -w /var/www/certbot \
+  --cert-name aepisode --ip-address <서버 IP> --preferred-profile shortlived \
+  --agree-tos --register-unsafely-without-email --non-interactive
+
+# 4) 문제없으면 staging 인증서를 지우고 실제 발급
+sudo certbot delete --cert-name aepisode
+sudo certbot certonly --webroot -w /var/www/certbot \
+  --cert-name aepisode --ip-address <서버 IP> --preferred-profile shortlived \
+  --agree-tos --register-unsafely-without-email --non-interactive
+
+# 5) HTTPS 켜기 (처음 한 번은 직접 실행. 이후 갱신 때는 2번의 훅이 실행)
+~/aepisode/deploy/https.sh
+```
+
+- 6일 인증서에 맞게 갱신 시점을 정합니다: `/etc/letsencrypt/renewal/aepisode.conf`의 `[renewalparams]` 위에 `renew_before_expiry = 4 days` 추가
+- 갱신 확인: `sudo certbot renew --dry-run` (snap이 하루 두 번 자동 갱신을 돌립니다: `systemctl list-timers | grep certbot`)
+- 확인: `curl -sI https://<서버 IP>/dev/swagger-ui/index.html`
+
+### 갱신 실패 알림
+
+`.github/workflows/cert-check.yml`이 매일 인증서 남은 기간을 확인하고, 3일 이하이거나 HTTPS 응답이 없으면 실패합니다 (GitHub 실패 메일).
+
+- 인증서를 받은 뒤 저장소 변수 `HTTPS_CHECK`를 `true`로 설정하면 확인을 시작합니다. (Settings → Secrets and variables → Actions → Variables)
+- 서버 주소는 기존 `DEPLOY_HOST` 시크릿을 쓰고 로그에 남기지 않습니다.
+
+### 인증서에 문제가 생기면
+
+- 인증서가 없거나 깨져 있으면 다음 배포(또는 `./https.sh`)에서 HTTPS가 꺼지고 HTTP만 남습니다. 배포는 막히지 않습니다.
+- 다시 발급한 뒤 `~/aepisode/deploy/https.sh`를 실행하면 HTTPS가 켜집니다.
