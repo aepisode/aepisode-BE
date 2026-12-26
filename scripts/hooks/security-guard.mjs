@@ -8,8 +8,10 @@ const dangerous = '데이터 손실 위험이 있는 명령입니다. 범위를 
 
 function protectedPath(path) {
   const name = path.split(/[\\/]/).pop().toLowerCase();
+  if (/\.tfstate(?:\.|$)/.test(name)) return true;
   if (/^\.env(?:\.[\w.-]+)?\.(example|sample|template)$/.test(name)) return false;
   return /^\.env(?:\.|$)/.test(name)
+    || /\.(env|tfvars(?:\.json)?)$/.test(name)
     || /\.(pem|p12|pfx|jks|key)$/.test(name)
     || /^application-(prod|production)\.(ya?ml|properties)$/.test(name)
     || /^(id_rsa|id_ed25519|\.git-credentials|\.netrc)$/.test(name);
