@@ -34,3 +34,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and test
         run: ./gradlew build
+
+  ai-harness:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check skill synchronization
+        run: node scripts/sync-skills.mjs --check
+      - name: Test AI context, synchronization and hooks
+        run: node --test scripts/ai-context.test.mjs scripts/sync-skills.test.mjs scripts/hooks/security-guard.test.mjs
