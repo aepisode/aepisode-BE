@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const root=require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trimEnd();require('node:child_process').execFileSync(process.execPath,[root+'/scripts/hooks/security-guard.mjs'],{stdio:'inherit'})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

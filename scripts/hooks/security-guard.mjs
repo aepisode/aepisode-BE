@@ -1,0 +1,76 @@
+// PreToolUse guardrail for common mistakes, not a shell parser or sandbox.
+// Never execute, persist or echo tool input. Silence preserves the agent's permissions.
+import { readFileSync } from 'node:fs';
+
+const invalid = 'Hook 입력을 확인할 수 없습니다. 도구 설정을 확인하세요.';
+const sensitive = '민감정보 파일 접근을 중단했습니다. 값이 없는 예시 파일을 사용하세요.';
+const dangerous = '데이터 손실 위험이 있는 명령입니다. 범위를 확인하고 개발자가 직접 수행하세요.';
+
+function protectedPath(path) {
+  const name = path.split(/[\\/]/).pop().toLowerCase();
+  if (/^\.env(?:\.[\w.-]+)?\.(example|sample|template)$/.test(name)) return false;
+  return /^\.env(?:\.|$)/.test(name)
+    || /\.(pem|p12|pfx|jks|key)$/.test(name)
+    || /^application-(prod|production)\.(ya?ml|properties)$/.test(name)
+    || /^(id_rsa|id_ed25519|\.git-credentials|\.netrc)$/.test(name);
+}
+
+function unsafeCommand(command) {
+  // Reject obvious destructive operations even in chained commands and wrappers.
+  for (const part of command.split(/[\r\n;&|]+/)) {
+    const line = part.replace(/["']/g, '');
+    const args = line.trim().split(/\s+/);
+    if (args.some(arg => protectedPath(arg.replace(/^[<>]+/, '').replace(/[),]+$/, '')))) return sensitive;
+    const git = line.match(/\bgit(?:\.exe)?\s+(?:(?:-C|-c|--git-dir|--work-tree)\s+\S+\s+|--\S+\s+)*(reset|push|clean)\b(.*)/i);
+    if (git) {
+      const [, action, tail] = git;
+      const flags = tail.trim().split(/\s+/);
+      switch (action.toLowerCase()) {
+        case 'reset':
+          if (flags.includes('--hard')) return dangerous;
+          break;
+        case 'clean':
+          if (flags.some(f => f === '--force' || /^-[a-zA-Z]*f/.test(f))
+              && !flags.some(f => f === '--dry-run' || /^-[a-zA-Z]*n/.test(f))) return dangerous;
+          break;
+        case 'push':
+          if (flags.some(f => /^--force(?:-|=|$)|^-[a-zA-Z]*f|^\+|^--mirror$/.test(f))) return dangerous;
+      }
+    }
+    if (/\bdocker(?:\.exe)?(?:\s+|-)compose\b.*\sdown\b/i.test(line)
+        && args.some(f => f === '--volumes' || /^-[a-zA-Z]*v/.test(f))) return dangerous;
+    if (/\bterraform(?:\.exe)?\s+(?:-chdir=\S+\s+)?(?:destroy\b|apply\b.*\s-destroy\b)/i.test(line)) return dangerous;
+  }
+}
+
+function inspect({ tool_name: tool, tool_input: input }) {
+  if (!input || typeof input !== 'object') return invalid;
+  if (tool === 'Bash' || tool === 'PowerShell') {
+    return typeof input.command === 'string' ? unsafeCommand(input.command) : invalid;
+  }
+  if (tool === 'apply_patch') {
+    if (typeof input.command !== 'string') return invalid;
+    const paths = [...input.command.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)];
+    if (!paths.length) return invalid;
+    return paths.some(([, path]) => protectedPath(path.trim())) ? sensitive : undefined;
+  }
+  const path = tool === 'NotebookEdit' ? input.notebook_path : input.file_path;
+  if (typeof path !== 'string' || !path) return invalid;
+  return protectedPath(path) ? sensitive : undefined;
+}
+
+let reason;
+try {
+  reason = inspect(JSON.parse(readFileSync(0, 'utf8').replace(/^\uFEFF/, '')));
+} catch {
+  reason = invalid;
+}
+if (reason) {
+  console.log(JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: reason,
+    },
+  }));
+}

@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const dir = dirname(fileURLToPath(import.meta.url));
+const root = join(dir, '../..');
+const guard = join(dir, 'security-guard.mjs');
+const event = (tool_name, tool_input) => JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, tool_input });
+
+function run(input, deny, command = process.execPath, args = [guard]) {
+  const result = spawnSync(command, args, {
+    input, encoding: 'utf8', cwd: dir, timeout: 5000,
+    env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.ok(!result.stdout.includes('PRIVATE_MARKER'));
+  if (!deny) return assert.equal(result.stdout, '');
+  const output = JSON.parse(result.stdout).hookSpecificOutput;
+  assert.equal(output.hookEventName, 'PreToolUse');
+  assert.equal(output.permissionDecision, 'deny');
+  assert.ok(output.permissionDecisionReason);
+}
+
+test('destructive commands are data only', () => {
+  for (const command of [
+    'git reset --hard HEAD', 'git -C repo push origin +main', 'git push --force-with-lease',
+    'git push -f', 'git clean -fdx', 'git status && git clean -df',
+    'docker compose down -v', 'docker-compose -f compose.yaml down --volumes',
+    'terraform destroy', 'terraform -chdir=infra apply -destroy',
+  ]) run(event('Bash', { command }), true);
+});
+
+test('safe commands retain default permission checks', () => {
+  for (const command of [
+    'git status', 'git diff', 'git clean -nfd', 'git push origin feature',
+    'docker compose down', 'node scripts/ai-context.mjs check', 'node scripts/sync-skills.mjs --check',
+    '.\\gradlew.bat test', './gradlew check', 'cat .env.example',
+  ]) run(event('Bash', { command }), false);
+});
+
+test('sensitive files, malformed input and confidentiality', () => {
+  run(event('PowerShell', { command: 'Get-Content "C:\\a b\\.env.local"' }), true);
+  run(event('Bash', { command: 'cat .env # PRIVATE_MARKER' }), true);
+  for (const file_path of ['.env', 'keys/server.pem', 'test.P12', 'config/application-prod.yml']) {
+    run(event('Read', { file_path }), true);
+  }
+  run(event('Write', { file_path: '.env', content: 'PRIVATE_MARKER' }), true);
+  run(event('Edit', { file_path: 'src/Example.java' }), false);
+  run(event('Bash', {}), true);
+  run('{PRIVATE_MARKER', true);
+});
+
+test('patch checks every path including moves, not patch content', () => {
+  const command = '*** Begin Patch\n*** Update File: README.md\n+cat .env\n';
+  run(event('apply_patch', { command: command + '*** End Patch' }), false);
+  run(event('apply_patch', { command: command + '*** Delete File: .env\n*** End Patch' }), true);
+  run(event('apply_patch', { command: command + '*** Move to: cert.pem\n*** End Patch' }), true);
+});
+
+for (const [config, tool] of [['.codex/hooks.json', 'apply_patch'], ['.claude/settings.json', 'Read']]) {
+  test(config + ' invokes the guard from a subdirectory', () => {
+    const [rule] = JSON.parse(readFileSync(join(root, config), 'utf8')).hooks.PreToolUse;
+    for (const name of ['Bash', tool]) assert.match(name, new RegExp(rule.matcher));
+    const [hook] = rule.hooks;
+    assert.equal(hook.type, 'command');
+    // Exercise only the trusted hook launcher. Never pass the sample command to a shell.
+    const shell = process.platform === 'win32'
+      ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : '/bin/bash';
+    run(event('Bash', { command: 'git reset --hard' }), true, shell, ['-c', hook.command]);
+    run(event('Bash', { command: 'git status' }), false, shell, ['-c', hook.command]);
+  });
+}
