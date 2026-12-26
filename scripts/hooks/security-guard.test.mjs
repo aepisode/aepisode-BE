@@ -42,6 +42,23 @@ test('safe commands retain default permission checks', () => {
   ]) run(event('Bash', { command }), false);
 });
 
+test('literal filenames in standalone output do not imply file access', () => {
+  for (const command of [
+    "Write-Output 'probe-only.pem'", 'echo .env', 'Write-Host "C:\\a b\\server.pem"',
+    'echo "example: .env"', 'write-output .env.local',
+  ]) run(event('Bash', { command }), false);
+  run(event('PowerShell', { command: "Write-Output 'server.pem'" }), false);
+});
+
+test('output does not exempt reads, redirects, pipelines or chained commands', () => {
+  for (const command of [
+    'cat server.pem', 'Get-Content .env', 'echo safe >.env', 'echo safe>.env',
+    'echo $(cat .env)', 'Write-Output (Get-Content server.pem)',
+    'echo ok | cat .env', 'echo ok && git reset --hard', 'Write-Output ok; Get-Content .env',
+  ]) run(event('Bash', { command }), true);
+});
+
+
 test('sensitive files, malformed input and confidentiality', () => {
   run(event('PowerShell', { command: 'Get-Content "C:\\a b\\.env.local"' }), true);
   run(event('Bash', { command: 'cat .env # PRIVATE_MARKER' }), true);
