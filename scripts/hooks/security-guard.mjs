@@ -15,12 +15,21 @@ function protectedPath(path) {
     || /^(id_rsa|id_ed25519|\.git-credentials|\.netrc)$/.test(name);
 }
 
+// Only exempt standalone literal output. Inspect the original text before
+// splitting so a pipe, redirect or nested expression cannot inherit the exemption.
+function literalOutput(command) {
+  return /^(?:echo|Write-Output|Write-Host)[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|[\w.:/\\-]+)$/i.test(command.trim())
+    && !/[$`<>|;&()]/.test(command);
+}
+
 function unsafeCommand(command) {
+  const printing = literalOutput(command);
   // Reject obvious destructive operations even in chained commands and wrappers.
   for (const part of command.split(/[\r\n;&|]+/)) {
     const line = part.replace(/["']/g, '');
     const args = line.trim().split(/\s+/);
-    if (args.some(arg => protectedPath(arg.replace(/^[<>]+/, '').replace(/[),]+$/, '')))) return sensitive;
+    const paths = line.split(/[\s<>]+/);
+    if (!printing && paths.some(arg => protectedPath(arg.replace(/[),]+$/, '')))) return sensitive;
     const git = line.match(/\bgit(?:\.exe)?\s+(?:(?:-C|-c|--git-dir|--work-tree)\s+\S+\s+|--\S+\s+)*(reset|push|clean)\b(.*)/i);
     if (git) {
       const [, action, tail] = git;
