@@ -59,6 +59,34 @@ test('output does not exempt reads, redirects, pipelines or chained commands', (
   ]) run(event('Bash', { command }), true);
 });
 
+test('only the process.env search pattern is exempt', () => {
+  for (const command of [
+    'grep -rn process.env scripts', 'rg process.env', "rg -n 'process.env' scripts",
+    'git grep -F "process.env"', 'grep -e process.env scripts', 'rg -- process.env',
+  ]) run(event('Bash', { command }), false);
+  for (const command of [
+    'cat process.env', 'grep token process.env', 'rg process.env process.env',
+    'grep -rn process.env scripts >prod.env', 'rg process.env | cat process.env',
+    'rg --files process.env', 'grep -f process.env scripts', 'grep -n ./process.env',
+    'rg process.env <process.env', 'rg "other process.env" scripts',
+  ]) run(event('Bash', { command }), true);
+  run(event('Read', { file_path: 'process.env' }), true);
+});
+
+test('backup suffixes retain original file protection across tools', () => {
+  for (const file_path of [
+    'prod.env.bak', 'infra/terraform.tfvars.bak', 'terraform.tfvars.json.backup',
+    'C:\\keys\\DEV.ENV.OLD', 'prod.env~', 'server.pem.bak.old~', 'terraform.tfstate~',
+  ]) run(event('Read', { file_path }), true);
+  run(event('PowerShell', { command: 'Get-Content prod.env.bak' }), true);
+  run(event('Bash', { command: 'cat terraform.tfvars.json.bak' }), true);
+  run(event('Edit', { file_path: 'prod.env.backup' }), true);
+  run(event('apply_patch', { command: '*** Update File: prod.env.old\n' }), true);
+  for (const file_path of ['notes.bak', 'prod.env.example', 'terraform.tfvars.example', '.env.sample']) {
+    run(event('Read', { file_path }), false);
+  }
+});
+
 test('environment and Terraform files are protected across tool inputs', () => {
   for (const file_path of [
     'deploy/env/prod.env', 'deploy/env/dev.env', 'infra/terraform/terraform.tfvars',
