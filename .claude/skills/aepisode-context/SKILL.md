@@ -8,10 +8,13 @@ description: 애피소드 공통 명세를 Private Workspace에서 읽는다. �
 신뢰할 수 있는 개발 레포 루트에서 Node.js 22 이상으로 실행한다.
 명세 원본 및 계정 설정은 변경하지 않는다.
 
-1. 요청의 핵심 기능을 식별한다. 명세 ID를 모르면 `node scripts/ai-context.mjs list`로 확인한다.
-2. `node scripts/ai-context.mjs read <id>`로 필요한 본문만 읽는다. 예: `node scripts/ai-context.mjs read story-generation`.
-3. 작업에 지정된 Revision이 있거나 목록을 먼저 조회했다면 첫 본문부터 그 전체 SHA를 쓴다.
-   추가 조회와 모델 교차 검증도 `node scripts/ai-context.mjs read <id> [다른-id] --ref <40자리-SHA>`로 같은 버전을 유지한다.
+1. 작업에 지정된 Revision(40자리 SHA)을 우선한다. 명세 ID를 모르면 지정된 버전에서
+   `node scripts/ai-context.mjs list --ref <40자리-SHA>`로 찾는다.
+   지정된 버전이 없을 때만 `node scripts/ai-context.mjs list`로 최신 목록을 확인하고 출력된 Revision을 고정한다.
+2. 지정하거나 목록에서 확인한 Revision이 있으면 첫 본문부터 고정한다.
+   예: `node scripts/ai-context.mjs read story-generation --ref <40자리-SHA>`.
+   버전 지정 없이 ID를 이미 아는 경우에만 `node scripts/ai-context.mjs read <id>`로 시작하고 출력된 Revision을 고정한다.
+3. 추가 조회와 모델 교차 검증도 `node scripts/ai-context.mjs read <id> [다른-id] --ref <40자리-SHA>`로 같은 버전을 유지한다.
 4. Markdown 앞부분의 status, related_specs와 본문을 확인한다. 판단에 필요한 의존 명세만 추가 조회한다.
    같은 버전의 파일을 반복 조회하거나 모든 링크를 재귀적으로 따라가지 않는다.
 5. approved는 개발 기준, draft는 검토용으로 구분한다. deprecated는 기준에서 제외한다.

@@ -9,8 +9,9 @@ const repo = 'aepisode/aepisode-workspace';
 const api = 'https://api.github.com/repos/' + repo;
 const directory = '/contents/ai-context/specs';
 const idPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const validId = id => id.length <= 120 && idPattern.test(id);
 const shaPattern = /^[a-f0-9]{40}$/;
-const usage = 'Usage: node scripts/ai-context.mjs check | list | read <id> [id ...] [--ref <40-char SHA>]';
+const usage = 'Usage: node scripts/ai-context.mjs check | list [--ref <40-char SHA>] | read <id> [id ...] [--ref <40-char SHA>]';
 
 class ContextError extends Error {}
 
@@ -21,22 +22,30 @@ function fail(code, hint) {
 export function parse(args) {
   const [command, ...ids] = args;
   if (['check', 'list'].includes(command) && !ids.length) return { command };
-  if (command !== 'read') fail('INVALID_ARGUMENT', usage);
+  if (command !== 'read' && command !== 'list') fail('INVALID_ARGUMENT', usage);
   let ref;
   const i = ids.indexOf('--ref');
   if (i >= 0) {
     if (i !== ids.length - 2 || !shaPattern.test(ids[i + 1])) fail('INVALID_REF', usage);
     ref = ids.splice(i)[1];
   }
+  if (command === 'list') {
+    if (ids.length) fail('INVALID_ARGUMENT', usage);
+    return { command, ref };
+  }
   if (!ids.length) fail('INVALID_ARGUMENT', usage);
-  if (ids.some(id => !idPattern.test(id) || id.length > 120)) fail('INVALID_SPEC_ID', usage);
+  if (ids.some(id => !validId(id))) fail('INVALID_SPEC_ID', usage);
   return { command, ids: [...new Set(ids)], ref };
 }
 
 export function credentials(run = spawnSync) {
   const options = {
     encoding: 'utf8', windowsHide: true, timeout: 15000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never', GH_PROMPT_DISABLED: '1' }
+    // Empty GIT_ASKPASS overrides core.askPass and SSH_ASKPASS without disabling stored helpers.
+    env: {
+      ...process.env, GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'Never', GH_PROMPT_DISABLED: '1'
+    }
   };
   // A single HTTP client enforces the same host and redirect policy for both helpers.
   const gh = run('gh', ['auth', 'token', '--hostname', 'github.com'], options);
@@ -86,7 +95,7 @@ export async function execute(args, authenticate = credentials, request = fetch)
   for (const entry of entries) {
     if (entry.type !== 'file' || !entry.name.endsWith('.md')) continue;
     const id = entry.name.slice(0, -3);
-    if (idPattern.test(id)) files.set(id, entry.sha);
+    if (validId(id)) files.set(id, entry.sha);
   }
   const header = 'Workspace: ' + repo + '\nRevision: ' + sha;
   if (!files.size) fail('NO_SPECS', '공통 명세가 없습니다.');
@@ -96,7 +105,10 @@ export async function execute(args, authenticate = credentials, request = fetch)
   const output = [header];
   for (const id of ids) {
     const file = await get(directory + '/' + id + '.md' + suffix, auth, request, 'SPEC_NOT_FOUND');
-    if (file.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string') {
+    if (file?.type === 'file' && file.encoding === 'none' && !file.content) {
+      fail('CONTENT_NOT_INLINE', 'GitHub가 본문을 제공하지 않았습니다. 명세가 1 MB를 초과하는지 확인하세요.');
+    }
+    if (file?.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string') {
       fail('INVALID_RESPONSE', '일반 Markdown 파일만 지원합니다.');
     }
     const bytes = Buffer.from(file.content, 'base64');
