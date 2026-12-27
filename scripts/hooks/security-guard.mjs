@@ -7,9 +7,12 @@ const sensitive = '민감정보 파일 접근을 중단했습니다. 값이 없�
 const dangerous = '데이터 손실 위험이 있는 명령입니다. 범위를 확인하고 개발자가 직접 수행하세요.';
 
 function protectedPath(path) {
-  const name = path.split(/[\\/]/).pop().toLowerCase();
+  const name = path.split(/[\\/]/).pop().toLowerCase()
+    .replace(/(?:\.(?:bak|backup|old)|~)+$/, '');
+  if (/\.tfstate(?:\.|$)/.test(name)) return true;
   if (/^\.env(?:\.[\w.-]+)?\.(example|sample|template)$/.test(name)) return false;
   return /^\.env(?:\.|$)/.test(name)
+    || /\.(env|tfvars(?:\.json)?)$/.test(name)
     || /\.(pem|p12|pfx|jks|key)$/.test(name)
     || /^application-(prod|production)\.(ya?ml|properties)$/.test(name)
     || /^(id_rsa|id_ed25519|\.git-credentials|\.netrc)$/.test(name);
@@ -22,13 +25,23 @@ function literalOutput(command) {
     && !/[$`<>|;&()]/.test(command);
 }
 
+// Ignore only a literal first pattern, never a path or a redirection target.
+// Unknown flags can consume an argument or change the meaning of the first path.
+function maskSearchPattern(part) {
+  const prefix = part.match(/^\s*(?:(?:git\s+)?grep(?:\s+-[rRnFiw]+)*|rg(?:\s+-[nFiw]+)*)(?:\s+(?:-e|--regexp|--))?\s+/);
+  if (!prefix) return part;
+  return part.slice(prefix[0].length).replace(
+    /^(?:process\.env|'process\.env'|"process\.env")(?=\s|[<>]|$)/, '',
+  );
+}
+
 function unsafeCommand(command) {
   const printing = literalOutput(command);
   // Reject obvious destructive operations even in chained commands and wrappers.
   for (const part of command.split(/[\r\n;&|]+/)) {
     const line = part.replace(/["']/g, '');
     const args = line.trim().split(/\s+/);
-    const paths = line.split(/[\s<>]+/);
+    const paths = maskSearchPattern(part).replace(/["']/g, '').split(/[\s<>]+/);
     if (!printing && paths.some(arg => protectedPath(arg.replace(/[),]+$/, '')))) return sensitive;
     const git = line.match(/\bgit(?:\.exe)?\s+(?:(?:-C|-c|--git-dir|--work-tree)\s+\S+\s+|--\S+\s+)*(reset|push|clean)\b(.*)/i);
     if (git) {

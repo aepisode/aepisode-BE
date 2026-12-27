@@ -19,6 +19,7 @@ function run(input, deny, command = process.execPath, args = [guard]) {
   assert.equal(result.stderr, '');
   assert.ok(!result.stdout.includes('PRIVATE_MARKER'));
   if (!deny) return assert.equal(result.stdout, '');
+  assert.ok(result.stdout.trim(), 'Expected a deny response from the hook');
   const output = JSON.parse(result.stdout).hookSpecificOutput;
   assert.equal(output.hookEventName, 'PreToolUse');
   assert.equal(output.permissionDecision, 'deny');
@@ -58,6 +59,60 @@ test('output does not exempt reads, redirects, pipelines or chained commands', (
   ]) run(event('Bash', { command }), true);
 });
 
+test('only the process.env search pattern is exempt', () => {
+  for (const command of [
+    'grep -rn process.env scripts', 'rg process.env', "rg -n 'process.env' scripts",
+    'git grep -F "process.env"', 'grep -e process.env scripts', 'rg -- process.env',
+  ]) run(event('Bash', { command }), false);
+  for (const command of [
+    'cat process.env', 'grep token process.env', 'rg process.env process.env',
+    'grep -rn process.env scripts >prod.env', 'rg process.env | cat process.env',
+    'rg --files process.env', 'grep -f process.env scripts', 'grep -n ./process.env',
+    'rg process.env <process.env', 'rg "other process.env" scripts',
+  ]) run(event('Bash', { command }), true);
+  run(event('Read', { file_path: 'process.env' }), true);
+});
+
+test('backup suffixes retain original file protection across tools', () => {
+  for (const file_path of [
+    'prod.env.bak', 'infra/terraform.tfvars.bak', 'terraform.tfvars.json.backup',
+    'C:\\keys\\DEV.ENV.OLD', 'prod.env~', 'server.pem.bak.old~', 'terraform.tfstate~',
+  ]) run(event('Read', { file_path }), true);
+  run(event('PowerShell', { command: 'Get-Content prod.env.bak' }), true);
+  run(event('Bash', { command: 'cat terraform.tfvars.json.bak' }), true);
+  run(event('Edit', { file_path: 'prod.env.backup' }), true);
+  run(event('apply_patch', { command: '*** Update File: prod.env.old\n' }), true);
+  for (const file_path of ['notes.bak', 'prod.env.example', 'terraform.tfvars.example', '.env.sample']) {
+    run(event('Read', { file_path }), false);
+  }
+});
+
+test('environment and Terraform files are protected across tool inputs', () => {
+  for (const file_path of [
+    'deploy/env/prod.env', 'deploy/env/dev.env', 'infra/terraform/terraform.tfvars',
+    'app.auto.tfvars.json', 'terraform.tfstate', 'terraform.tfstate.backup',
+    'terraform.tfstate.1234567890.backup', 'C:\\infra\\DEPLOY.ENV',
+  ]) {
+    run(event('Read', { file_path }), true);
+    run(event('Bash', { command: 'cat "' + file_path + '"' }), true);
+  }
+  run(event('PowerShell', { command: 'Get-Content "C:\\my infra\\prod.tfvars"' }), true);
+  run(event('Bash', { command: 'echo value >deploy/env/dev.env' }), true);
+  run(event('Edit', { file_path: 'prod.tfvars.json' }), true);
+  run(event('apply_patch', { command: '*** Begin Patch\n*** Update File: terraform.tfstate\n*** End Patch' }), true);
+});
+
+test('examples, unrelated extensions and standalone filename output stay allowed', () => {
+  for (const file_path of [
+    'deploy/env/prod.env.example', 'deploy/env/dev.env.example',
+    'infra/terraform/terraform.tfvars.example', 'main.tf', 'terraform.tfstateful',
+  ]) {
+    run(event('Read', { file_path }), false);
+    run(event('Bash', { command: 'cat ' + file_path }), false);
+  }
+  run(event('Bash', { command: 'echo deploy/env/prod.env' }), false);
+  run(event('PowerShell', { command: "Write-Output 'terraform.tfstate.backup'" }), false);
+});
 
 test('sensitive files, malformed input and confidentiality', () => {
   run(event('PowerShell', { command: 'Get-Content "C:\\a b\\.env.local"' }), true);
@@ -88,6 +143,8 @@ for (const [config, tool] of [['.codex/hooks.json', 'apply_patch'], ['.claude/se
     const shell = process.platform === 'win32'
       ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : '/bin/bash';
     run(event('Bash', { command: 'git reset --hard' }), true, shell, ['-c', hook.command]);
+    run(event('Bash', { command: 'cat deploy/env/prod.env' }), true, shell, ['-c', hook.command]);
+    run(event('Bash', { command: 'cat terraform.tfvars.example' }), false, shell, ['-c', hook.command]);
     run(event('Bash', { command: 'git status' }), false, shell, ['-c', hook.command]);
   });
 }
