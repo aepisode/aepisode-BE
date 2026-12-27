@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -90,4 +91,61 @@ test('a plan keeps the check revision for primary and related specs after main m
     assert.ok(result.includes('<!-- Spec: ' + id + ' -->'));
     main = 'b'.repeat(40);
   }
+});
+
+test('list and first read stay on the assigned revision without resolving main', async () => {
+  const request = async url => {
+    assert.equal(new URL(url).search, '?ref=' + revision);
+    return Response.json(url.includes('.md?') ? file : [{ ...file, name: 'old.md' }]);
+  };
+  const list = await execute(['list', '--ref', revision], auth, request);
+  assert.ok(list.endsWith('Revision: ' + revision + '\nold'));
+  assert.match(await execute(['read', 'old', '--ref', revision], auth, request), /# Example/);
+  for (const args of [['--ref'], ['--ref', 'main'], ['old', '--ref', revision], ['--ref', revision, 'x']]) {
+    await assert.rejects(execute(['list', ...args], () => assert.fail()), /INVALID_/);
+  }
+});
+
+test('list and read enforce the same 120-character ID limit', async () => {
+  const id = 'a'.repeat(120);
+  const request = async url => {
+    if (url.endsWith('/heads/main')) return Response.json({ object: { sha: revision } });
+    if (url.includes('.md?')) return Response.json(file);
+    return Response.json([id, id + 'b'].map(name => ({ ...file, name: name + '.md' })));
+  };
+  const list = await execute(['list'], auth, request);
+  assert.deepEqual(list.split('\n').slice(2), [id]);
+  assert.match(await execute(['read', id], auth, request), /# Example/);
+  await assert.rejects(execute(['read', id + 'b'], () => assert.fail()), /INVALID_SPEC_ID/);
+});
+
+test('Git fallback suppresses askpass and terminal prompts', () => {
+  let checked = false;
+  assert.throws(() => credentials((cmd, args, { env }) => {
+    if (cmd === 'git') {
+      assert.equal(env.GIT_ASKPASS, '');
+      assert.equal(env.SSH_ASKPASS, '');
+      assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+      assert.equal(env.GCM_INTERACTIVE, 'Never');
+      checked = true;
+    }
+    return { status: 1 };
+  }), /AUTH_REQUIRED/);
+  assert.ok(checked);
+});
+
+test('distinguish unavailable inline content from malformed files', async () => {
+  for (const [encoding, error] of [['none', /CONTENT_NOT_INLINE.*1 MB/], ['unknown', /INVALID_RESPONSE/]]) {
+    const request = async url => Response.json(url.includes('.md?')
+      ? { ...file, encoding, content: '', size: 1048577 } : [{ ...file, name: 'one.md' }]);
+    await assert.rejects(execute(['read', 'one', '--ref', revision], auth, request), error);
+  }
+});
+
+test('both Skills pin discovery and the first read example', () => {
+  const skill = dir => readFileSync(new URL('../' + dir + '/skills/aepisode-context/SKILL.md', import.meta.url), 'utf8');
+  const text = skill('.agents');
+  assert.equal(text, skill('.claude'));
+  assert.ok(text.includes('list --ref <40자리-SHA>'));
+  assert.ok(text.includes('read story-generation --ref <40자리-SHA>'));
 });
