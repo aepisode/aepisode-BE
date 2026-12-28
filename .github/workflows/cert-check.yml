@@ -1,9 +1,12 @@
 name: HTTPS 인증서 확인
 
-# 서버 HTTPS 인증서(Let's Encrypt, 6일짜리)의 남은 기간을 매일 확인한다
-# - 남은 기간이 3일 이하이거나, HTTPS 응답이 없거나, 신뢰할 수 없는 인증서(테스트용, 다른 주소용 등)면 실패한다 → GitHub가 실패 메일을 보낸다
-# - 저장소 변수 HTTPS_CHECK가 true일 때만 확인한다 (인증서를 받기 전에는 건너뜀)
-# - 서버 주소는 로그에 남기지 않는다
+# 서버 HTTPS 인증서(Let's Encrypt)의 남은 기간을 매일 확인한다
+# - 서버 IP 인증서(6일짜리): 저장소 변수 HTTPS_CHECK가 true일 때 확인
+# - 도메인 인증서(api, dev-api): 저장소 변수 DOMAIN_HTTPS_CHECK가 true일 때 확인
+# - 남은 기간이 기준보다 짧거나, HTTPS 응답이 없거나, 신뢰할 수 없는 인증서(테스트용, 다른 주소용 등)면 실패한다 → GitHub가 실패 메일을 보낸다
+# - 기준: 전체 유효기간의 1/4과 3일 중 긴 쪽 (6일짜리는 3일, 90일짜리는 약 22일, 64일짜리는 16일, 45일짜리는 약 11일)
+#   certbot은 그보다 일찍 갱신하므로, 이 기준에 걸리면 자동 갱신이 며칠째 실패하고 있다는 뜻이다
+# - 서버 IP는 로그에 남기지 않는다 (도메인은 공개 정보라 그대로 출력)
 # GitHub 예약 실행의 한계
 # - 기본 브랜치(develop)의 이 파일로만 돌고, 정시보다 늦게 돌거나 가끔 빠질 수 있다
 # - 공개 저장소에 60일 동안 활동이 없으면 예약 실행이 꺼진다 (Actions 탭에서 다시 켜야 함)
@@ -21,46 +24,70 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: 확인 대상 여부
-        id: gate
+      - name: 인증서 확인
         env:
           HTTPS_CHECK: ${{ vars.HTTPS_CHECK }}
-        run: |
-          if [ "$HTTPS_CHECK" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "HTTPS_CHECK 변수가 true가 아니라 건너뜁니다 (인증서 발급 전)."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: 인증서 남은 기간 확인
-        if: steps.gate.outputs.run == 'true'
-        env:
+          DOMAIN_HTTPS_CHECK: ${{ vars.DOMAIN_HTTPS_CHECK }}
           HOST: ${{ secrets.DEPLOY_HOST }}
-          MIN_DAYS: "3"
+          DOMAINS: "api.aepisod.com dev-api.aepisod.com"
+          MIN_HOURS: "72"
         run: |
           set -euo pipefail
-          if [ -z "$HOST" ]; then
-            echo "::error::DEPLOY_HOST 시크릿이 없습니다."
-            exit 1
+          CA="${CA_FILE:-/etc/ssl/certs/ca-certificates.crt}"
+          failed=0
+          checked=0
+
+          # 사용법: check <로그에 쓸 이름> <접속 주소> <openssl 확인 옵션...>
+          check() {
+            local label="$1" target="$2"
+            shift 2
+            checked=$((checked + 1))
+            local out cert verify start end total left min
+            out="$(echo | timeout 15 openssl s_client -connect "$target:443" "$@" -CAfile "$CA" 2>/dev/null || true)"
+            cert="$(echo "$out" | openssl x509 2>/dev/null || true)"
+            if [ -z "$cert" ]; then
+              echo "::error::[$label] HTTPS(443)에서 인증서를 받지 못했습니다. 서버에서 인증서와 nginx 상태를 확인하세요."
+              failed=1
+              return
+            fi
+            # 공인 인증 기관 체인과 주소(IP 또는 도메인)가 맞는지 확인 (staging 인증서나 다른 주소용 인증서면 실패)
+            verify="$(echo "$out" | grep -m1 'Verify return code:' | sed 's/.*Verify return code: //')"
+            if [ "$verify" != "0 (ok)" ]; then
+              echo "::error::[$label] 신뢰할 수 없는 인증서입니다 ($verify). 서버의 인증서를 확인하세요."
+              failed=1
+              return
+            fi
+            start="$(date -d "$(echo "$cert" | openssl x509 -noout -startdate | cut -d= -f2)" +%s)"
+            end="$(date -d "$(echo "$cert" | openssl x509 -noout -enddate | cut -d= -f2)" +%s)"
+            total=$(( (end - start) / 3600 ))
+            left=$(( (end - $(date +%s)) / 3600 ))
+            min=$(( total / 4 ))
+            [ "$min" -lt "$MIN_HOURS" ] && min="$MIN_HOURS"
+            echo "[$label] 남은 시간 ${left}시간 / 전체 ${total}시간 (기준 ${min}시간)"
+            if [ "$left" -lt "$min" ]; then
+              echo "::error::[$label] 인증서가 곧 만료됩니다. 자동 갱신이 실패하고 있는지 서버에서 확인하세요 (sudo certbot renew --dry-run)."
+              failed=1
+            fi
+          }
+
+          if [ "$HTTPS_CHECK" = "true" ]; then
+            if [ -z "$HOST" ]; then
+              echo "::error::DEPLOY_HOST 시크릿이 없습니다."
+              failed=1
+            else
+              check "서버 IP" "$HOST" -verify_ip "$HOST"
+            fi
+          else
+            echo "HTTPS_CHECK가 true가 아니라 서버 IP 인증서는 건너뜁니다."
           fi
-          out="$(echo | timeout 15 openssl s_client -connect "$HOST:443" -verify_ip "$HOST" \
-            -CAfile "${CA_FILE:-/etc/ssl/certs/ca-certificates.crt}" 2>/dev/null || true)"
-          cert="$(echo "$out" | openssl x509 2>/dev/null || true)"
-          if [ -z "$cert" ]; then
-            echo "::error::HTTPS(443)에서 인증서를 받지 못했습니다. 서버에서 인증서와 nginx 상태를 확인하세요."
-            exit 1
+
+          if [ "$DOMAIN_HTTPS_CHECK" = "true" ]; then
+            for d in $DOMAINS; do
+              check "$d" "$d" -servername "$d" -verify_hostname "$d"
+            done
+          else
+            echo "DOMAIN_HTTPS_CHECK가 true가 아니라 도메인 인증서는 건너뜁니다."
           fi
-          # 공인 인증 기관 체인과 서버 IP가 맞는지 확인 (staging 인증서나 다른 주소용 인증서면 실패)
-          verify="$(echo "$out" | grep -m1 'Verify return code:' | sed 's/.*Verify return code: //')"
-          if [ "$verify" != "0 (ok)" ]; then
-            echo "::error::신뢰할 수 없는 인증서입니다 ($verify). 서버의 인증서를 확인하세요."
-            exit 1
-          fi
-          end="$(echo "$cert" | openssl x509 -noout -enddate | cut -d= -f2)"
-          left=$(( ( $(date -d "$end" +%s) - $(date +%s) ) / 3600 ))
-          echo "만료: $end (남은 시간 ${left}시간)"
-          if [ "$left" -lt $(( MIN_DAYS * 24 )) ]; then
-            echo "::error::인증서가 ${MIN_DAYS}일 안에 만료됩니다. 자동 갱신이 실패하고 있는지 서버에서 확인하세요 (sudo certbot renew --dry-run)."
-            exit 1
-          fi
+
+          echo "확인한 인증서: ${checked}개"
+          exit "$failed"
