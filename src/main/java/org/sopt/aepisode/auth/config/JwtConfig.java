@@ -1,6 +1,7 @@
 package org.sopt.aepisode.auth.config;
 
 import java.util.Base64;
+import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
@@ -9,6 +10,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
@@ -42,8 +45,14 @@ public class JwtConfig {
 
 	@Bean
 	public JwtDecoder jwtDecoder(SecretKey jwtSigningKey) {
-		return NimbusJwtDecoder.withSecretKey(jwtSigningKey)
+		NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtSigningKey)
 				.macAlgorithm(MacAlgorithm.HS256)
 				.build();
+
+		JwtTimestampValidator timestampValidator = new JwtTimestampValidator();
+		timestampValidator.setAllowEmptyExpiryClaim(false);
+		decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(List.of(timestampValidator)));
+
+		return decoder;
 	}
 }

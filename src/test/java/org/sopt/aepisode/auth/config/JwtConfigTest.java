@@ -22,6 +22,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.jwt.JwtValidationException;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
 class JwtConfigTest {
@@ -74,6 +75,57 @@ class JwtConfigTest {
 	}
 
 	@Test
+	void 만료_시각이_없는_JWT는_검증에_실패한다() {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					JwtClaimsSet claims = JwtClaimsSet.builder()
+							.subject("test-user")
+							.issuedAt(Instant.now())
+							.build();
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+
+					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
+							.isInstanceOf(JwtValidationException.class)
+							.hasMessageContaining("exp is required");
+				});
+	}
+
+	@Test
+	void 허용_시간_오차를_넘겨_만료된_JWT는_검증에_실패한다() {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					Instant now = Instant.now();
+					JwtClaimsSet claims = JwtClaimsSet.builder()
+							.subject("test-user")
+							.issuedAt(now.minusSeconds(180))
+							.expiresAt(now.minusSeconds(120))
+							.build();
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+
+					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
+							.isInstanceOf(JwtValidationException.class);
+				});
+	}
+
+	@Test
+	void 허용_시간_오차를_넘겨_유효_시작_시각이_미래인_JWT는_검증에_실패한다() {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					Instant now = Instant.now();
+					JwtClaimsSet claims = JwtClaimsSet.builder()
+							.subject("test-user")
+							.issuedAt(now)
+							.notBefore(now.plusSeconds(120))
+							.expiresAt(now.plusSeconds(180))
+							.build();
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+
+					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
+							.isInstanceOf(JwtValidationException.class);
+				});
+	}
+
+	@Test
 	void JWT_SECRET을_설정하지_않으면_컨텍스트_시작에_실패한다() {
 		contextRunner
 				.withInitializer(context -> {
@@ -112,6 +164,10 @@ class JwtConfigTest {
 				.issuedAt(now)
 				.expiresAt(now.plusSeconds(60))
 				.build();
+		return encodeToken(encoder, algorithm, claims);
+	}
+
+	private Jwt encodeToken(JwtEncoder encoder, MacAlgorithm algorithm, JwtClaimsSet claims) {
 		return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(algorithm).build(), claims));
 	}
 
