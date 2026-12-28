@@ -3,6 +3,8 @@ package org.sopt.aepisode.auth.config;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.security.SecureRandom;
+import java.util.Base64;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springdoc.core.configuration.SpringDocConfiguration;
@@ -16,10 +18,12 @@ import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, JwtConfig.class})
 @ImportAutoConfiguration({
 		SpringDocConfiguration.class,
 		SpringDocConfigProperties.class,
@@ -33,6 +37,14 @@ class SecurityConfigProdTest {
 
 	@Autowired
 	private MockMvc mockMvc;
+
+	@DynamicPropertySource
+	static void registerJwtSecret(DynamicPropertyRegistry registry) {
+		byte[] key = new byte[32];
+		new SecureRandom().nextBytes(key);
+		String secret = Base64.getEncoder().encodeToString(key);
+		registry.add("jwt.secret", () -> secret);
+	}
 
 	@ParameterizedTest
 	@ValueSource(strings = {

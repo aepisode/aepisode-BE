@@ -2,18 +2,27 @@ package org.sopt.aepisode.auth.config;
 
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwtAudienceValidator;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtIssuedAtValidator;
+import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.JwtTypeValidator;
 import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.util.StringUtils;
 
 @Configuration
 public class JwtConfig {
@@ -44,15 +53,47 @@ public class JwtConfig {
 	}
 
 	@Bean
-	public JwtDecoder jwtDecoder(SecretKey jwtSigningKey) {
+	public JwtDecoder jwtDecoder(
+			SecretKey jwtSigningKey,
+			@Value("${jwt.issuer}") String issuer,
+			@Value("${jwt.audience}") String audience
+	) {
 		NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtSigningKey)
 				.macAlgorithm(MacAlgorithm.HS256)
+				.validateType(false)
 				.build();
 
 		JwtTimestampValidator timestampValidator = new JwtTimestampValidator();
 		timestampValidator.setAllowEmptyExpiryClaim(false);
-		decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(List.of(timestampValidator)));
+
+		MappedJwtClaimSetConverter claimSetConverter = MappedJwtClaimSetConverter.withDefaults(Map.of());
+		decoder.setClaimSetConverter(claims -> {
+			Map<String, Object> convertedClaims = claimSetConverter.convert(claims);
+			// 기본 변환기가 누락된 iat를 exp로부터 보충하면 실제 발급 시각의 존재를 검증할 수 없다.
+			if (claims.get(JwtClaimNames.IAT) == null) {
+				convertedClaims.remove(JwtClaimNames.IAT);
+			}
+			return convertedClaims;
+		});
+
+		// TODO: 토큰 Claim 및 세션 식별자 정책 합의 후 AT 발급 규격과 함께 확정한다.
+		// 기본 JWT 유형 대신 Access Token 유형을 명시적으로 검증한다.
+		JwtTypeValidator typeValidator = new JwtTypeValidator("at+jwt");
+		typeValidator.setAllowEmpty(false);
+		decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(List.of(
+				timestampValidator,
+				typeValidator,
+				new JwtIssuedAtValidator(true),
+				new JwtIssuerValidator(issuer),
+				new JwtAudienceValidator(audience),
+				new JwtClaimValidator<Object>(JwtClaimNames.SUB, this::isValidIdentifier),
+				new JwtClaimValidator<Object>("sid", this::isValidIdentifier)
+		)));
 
 		return decoder;
+	}
+
+	private boolean isValidIdentifier(Object claim) {
+		return claim instanceof String identifier && StringUtils.hasText(identifier);
 	}
 }

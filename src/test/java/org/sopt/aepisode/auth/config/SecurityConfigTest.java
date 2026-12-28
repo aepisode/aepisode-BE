@@ -12,6 +12,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -23,22 +27,41 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextImpl;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(controllers = SecurityConfigTest.ProbeController.class)
-@Import({SecurityConfig.class, SecurityConfigTest.ProbeController.class})
+@Import({SecurityConfig.class, JwtConfig.class, SecurityConfigTest.ProbeController.class})
 @ActiveProfiles("test")
 class SecurityConfigTest {
 
 	@Autowired
 	private MockMvc mockMvc;
+
+	@Autowired
+	private JwtEncoder jwtEncoder;
+
+	@DynamicPropertySource
+	static void registerJwtSecret(DynamicPropertyRegistry registry) {
+		byte[] key = new byte[32];
+		new SecureRandom().nextBytes(key);
+		String secret = Base64.getEncoder().encodeToString(key);
+		registry.add("jwt.secret", () -> secret);
+	}
 
 	@ParameterizedTest
 	@ValueSource(strings = {
@@ -101,6 +124,52 @@ class SecurityConfigTest {
 	@Test
 	void 임의의_Bearer_토큰으로_보호된_경로를_요청하면_차단된다() throws Exception {
 		mockMvc.perform(get("/api/security-probe").header(HttpHeaders.AUTHORIZATION, "Bearer test-token"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_000"))
+				.andExpect(jsonPath("$.error.message").value("인증이 필요합니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+	}
+
+	@Test
+	void 유효한_Bearer_Access_Token으로_요청하면_인증된_사용자를_조회할_수_있다() throws Exception {
+		String token = encodeToken(validClaims().build());
+
+		mockMvc.perform(get("/api/security-principal").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(content().string("test-user"))
+				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
+		mockMvc.perform(post("/api/security-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
+		mockMvc.perform(get("/api/security-principal"))
+				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void 발급자가_다른_Access_Token으로_요청하면_공통_인증_실패_응답을_반환한다() throws Exception {
+		String token = encodeToken(validClaims().issuer("other-issuer").build());
+
+		mockMvc.perform(get("/api/security-principal").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_000"))
+				.andExpect(jsonPath("$.error.message").value("인증이 필요합니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()))
+				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
+	}
+
+	@Test
+	void Query_Parameter로_Access_Token을_전달하면_인증되지_않는다() throws Exception {
+		String token = encodeToken(validClaims().build());
+
+		mockMvc.perform(get("/api/security-principal").param("access_token", token))
 				.andExpect(status().isUnauthorized());
 	}
 
@@ -131,6 +200,22 @@ class SecurityConfigTest {
 				.andExpect(status().isUnauthorized());
 	}
 
+	private JwtClaimsSet.Builder validClaims() {
+		Instant now = Instant.now();
+		return JwtClaimsSet.builder()
+				.issuer("aepisode")
+				.audience(List.of("aepisode-api"))
+				.subject("test-user")
+				.claim("sid", "test-session")
+				.issuedAt(now)
+				.expiresAt(now.plusSeconds(60));
+	}
+
+	private String encodeToken(JwtClaimsSet claims) {
+		JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).type("at+jwt").build();
+		return jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+	}
+
 	@TestComponent
 	@RestController
 	static class ProbeController {
@@ -147,6 +232,11 @@ class SecurityConfigTest {
 		})
 		String read() {
 			return "ok";
+		}
+
+		@GetMapping("/api/security-principal")
+		String readPrincipal(Authentication authentication) {
+			return authentication.getName();
 		}
 
 		@PostMapping({"/api/security-probe", "/actuator/health"})

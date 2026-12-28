@@ -18,6 +18,9 @@ spring:
 
 jwt:
   secret: ${JWT_SECRET}
+  # TODO: 팀의 토큰 규격 합의 후 발급자와 사용 대상 식별자를 확정한다.
+  issuer: aepisode
+  audience: aepisode-api
 
 management:
   endpoints:

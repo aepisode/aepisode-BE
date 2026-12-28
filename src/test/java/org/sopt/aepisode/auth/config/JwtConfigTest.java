@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 class JwtConfigTest {
 
 	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
+			.withPropertyValues("jwt.issuer=aepisode", "jwt.audience=aepisode-api")
 			.withUserConfiguration(JwtConfig.class);
 
 	@Test
@@ -39,7 +41,9 @@ class JwtConfigTest {
 					Jwt decoded = context.getBean(JwtDecoder.class).decode(token.getTokenValue());
 
 					assertThat(decoded.getSubject()).isEqualTo("test-user");
+					assertThat(decoded.getClaimAsString("sid")).isEqualTo("test-session");
 					assertThat(decoded.getHeaders().get("alg")).isEqualTo("HS256");
+					assertThat(decoded.getHeaders().get("typ")).isEqualTo("at+jwt");
 				});
 	}
 
@@ -78,9 +82,8 @@ class JwtConfigTest {
 	void 만료_시각이_없는_JWT는_검증에_실패한다() {
 		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
 				.run(context -> {
-					JwtClaimsSet claims = JwtClaimsSet.builder()
-							.subject("test-user")
-							.issuedAt(Instant.now())
+					JwtClaimsSet claims = validClaims()
+							.claims(values -> values.remove("exp"))
 							.build();
 					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
 
@@ -95,8 +98,7 @@ class JwtConfigTest {
 		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
 				.run(context -> {
 					Instant now = Instant.now();
-					JwtClaimsSet claims = JwtClaimsSet.builder()
-							.subject("test-user")
+					JwtClaimsSet claims = validClaims()
 							.issuedAt(now.minusSeconds(180))
 							.expiresAt(now.minusSeconds(120))
 							.build();
@@ -112,13 +114,91 @@ class JwtConfigTest {
 		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
 				.run(context -> {
 					Instant now = Instant.now();
-					JwtClaimsSet claims = JwtClaimsSet.builder()
-							.subject("test-user")
+					JwtClaimsSet claims = validClaims()
 							.issuedAt(now)
 							.notBefore(now.plusSeconds(120))
 							.expiresAt(now.plusSeconds(180))
 							.build();
 					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+
+					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
+							.isInstanceOf(JwtValidationException.class);
+				});
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"iss", "aud", "sub", "sid", "iat"})
+	void 필수_Claim이_없는_JWT는_검증에_실패한다(String claim) {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					JwtClaimsSet claims = validClaims()
+							.claims(values -> values.remove(claim))
+							.build();
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+
+					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
+							.isInstanceOf(JwtValidationException.class);
+				});
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"iss", "sub", "sid"})
+	void 식별자_Claim이_공백인_JWT는_검증에_실패한다(String claim) {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					JwtClaimsSet claims = validClaims().claim(claim, " ").build();
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+
+					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
+							.isInstanceOf(JwtValidationException.class);
+				});
+	}
+
+	@Test
+	void 발급자가_다른_JWT는_검증에_실패한다() {
+		assertInvalidClaims(validClaims().issuer("other-issuer").build());
+	}
+
+	@Test
+	void 사용_대상이_다른_JWT는_검증에_실패한다() {
+		assertInvalidClaims(validClaims().audience(List.of("other-api")).build());
+	}
+
+	@Test
+	void 세션_식별자가_문자열이_아닌_JWT는_검증에_실패한다() {
+		assertInvalidClaims(validClaims().claim("sid", 1).build());
+	}
+
+	@Test
+	void 허용_시간_오차를_넘겨_발급_시각이_미래인_JWT는_검증에_실패한다() {
+		Instant now = Instant.now();
+		assertInvalidClaims(validClaims()
+				.issuedAt(now.plusSeconds(120))
+				.expiresAt(now.plusSeconds(180))
+				.build());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"JWT", "refresh+jwt"})
+	void Access_Token_유형이_아닌_JWT는_검증에_실패한다(String type) {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).type(type).build();
+					Jwt token = context.getBean(JwtEncoder.class)
+							.encode(JwtEncoderParameters.from(header, validClaims().build()));
+
+					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
+							.isInstanceOf(JwtValidationException.class);
+				});
+	}
+
+	@Test
+	void 유형이_없는_JWT는_검증에_실패한다() {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
+					Jwt token = context.getBean(JwtEncoder.class)
+							.encode(JwtEncoderParameters.from(header, validClaims().build()));
 
 					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
 							.isInstanceOf(JwtValidationException.class);
@@ -158,17 +238,32 @@ class JwtConfigTest {
 	}
 
 	private Jwt encodeToken(JwtEncoder encoder, MacAlgorithm algorithm) {
+		return encodeToken(encoder, algorithm, validClaims().build());
+	}
+
+	private JwtClaimsSet.Builder validClaims() {
 		Instant now = Instant.now();
-		JwtClaimsSet claims = JwtClaimsSet.builder()
+		return JwtClaimsSet.builder()
+				.issuer("aepisode")
+				.audience(List.of("aepisode-api"))
 				.subject("test-user")
+				.claim("sid", "test-session")
 				.issuedAt(now)
-				.expiresAt(now.plusSeconds(60))
-				.build();
-		return encodeToken(encoder, algorithm, claims);
+				.expiresAt(now.plusSeconds(60));
 	}
 
 	private Jwt encodeToken(JwtEncoder encoder, MacAlgorithm algorithm, JwtClaimsSet claims) {
-		return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(algorithm).build(), claims));
+		return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(algorithm).type("at+jwt").build(), claims));
+	}
+
+	private void assertInvalidClaims(JwtClaimsSet claims) {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+
+					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
+							.isInstanceOf(JwtValidationException.class);
+				});
 	}
 
 	private String generateSecret(int keyLength) {
