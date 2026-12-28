@@ -181,6 +181,7 @@ LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-
 - `env/*.env.example`에는 변수 이름만 추가하고, 실제 값은 레포에 올리지 않습니다.
 - 값이 없으면 앱이 켜지지 않아 배포가 실패합니다. (기존 버전은 유지)
 - Redis 연동 코드 머지 전 개발·운영 환경별 Redis를 준비하고 각각의 환경 변수 파일에 `REDIS_URL`을 설정해야 합니다. 예시 파일은 TLS 연결(`rediss://`) 형식이며 실제 연결 방식에 맞춰 설정합니다. 실제 값은 커밋하지 않습니다. Redis 서버 구성은 별도 인프라 작업입니다.
+- JWT 연동 코드 머지 전 `openssl rand -base64 32`로 개발·운영 환경별 키를 따로 생성하고 각 환경 변수 파일의 `JWT_SECRET`에 설정합니다. 운영 Blue-Green 컨테이너는 동일한 운영 키를 사용해야 하며, 일반 배포마다 키를 변경하면 기존 JWT의 서명 검증에 실패합니다.
 
 ## 🔐 HTTPS
 
