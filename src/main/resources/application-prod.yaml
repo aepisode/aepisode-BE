@@ -4,6 +4,9 @@ spring:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+  data:
+    redis:
+      url: ${REDIS_URL}
 
 # 운영에서는 스웨거를 공개하지 않는다
 springdoc:

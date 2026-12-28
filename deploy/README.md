@@ -86,7 +86,7 @@ cd ~/aepisode/deploy
 ```bash
 docker build -t aepisode-be:local .
 cd deploy
-# env/prod.env, env/dev.env를 로컬 DB 값으로 만든 뒤
+# env/prod.env, env/dev.env를 로컬 DB 및 Redis 연결 값으로 만든 뒤
 # 인증서 폴더는 로컬 폴더로 바꿔서 실행 (기본값 /etc/letsencrypt는 맥에서 연결할 수 없음)
 mkdir -p /tmp/aepisode-le /tmp/aepisode-acme
 LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-be PULL=0 ./deploy.sh prod prod-local
@@ -180,6 +180,7 @@ LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-
 
 - `env/*.env.example`에는 변수 이름만 추가하고, 실제 값은 레포에 올리지 않습니다.
 - 값이 없으면 앱이 켜지지 않아 배포가 실패합니다. (기존 버전은 유지)
+- Redis 연동 코드 머지 전 개발·운영 환경별 Redis를 준비하고 각각의 환경 변수 파일에 `REDIS_URL`을 설정해야 합니다. 예시 파일은 TLS 연결(`rediss://`) 형식이며 실제 연결 방식에 맞춰 설정합니다. 실제 값은 커밋하지 않습니다. Redis 서버 구성은 별도 인프라 작업입니다.
 
 ## 🔐 HTTPS
 
