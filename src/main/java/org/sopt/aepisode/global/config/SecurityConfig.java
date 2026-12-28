@@ -1,15 +1,15 @@
 package org.sopt.aepisode.global.config;
 
 import jakarta.servlet.DispatcherType;
+import org.sopt.aepisode.auth.exception.SecurityExceptionHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import tools.jackson.databind.json.JsonMapper;
 
 @Configuration
 public class SecurityConfig {
@@ -24,7 +24,15 @@ public class SecurityConfig {
 	};
 
 	@Bean
-	public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+	public SecurityExceptionHandler securityExceptionHandler(JsonMapper jsonMapper) {
+		return new SecurityExceptionHandler(jsonMapper);
+	}
+
+	@Bean
+	public SecurityFilterChain securityFilterChain(
+			HttpSecurity http,
+			SecurityExceptionHandler securityExceptionHandler
+	) throws Exception {
 		http.sessionManagement(
 				session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
 				)
@@ -35,10 +43,8 @@ public class SecurityConfig {
 				// 현재 세션·쿠키 인증을 사용하지 않는다. 로그인·재발급 방식에 따라 CSRF 설정을 재검토한다.
 				.csrf(AbstractHttpConfigurer::disable)
 				.exceptionHandling(exceptions -> exceptions
-						.authenticationEntryPoint((request, response, exception) -> {
-							response.setStatus(HttpStatus.UNAUTHORIZED.value());
-							response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-						})
+						.authenticationEntryPoint(securityExceptionHandler)
+						.accessDeniedHandler(securityExceptionHandler)
 				)
 				.authorizeHttpRequests(authorize -> authorize
 						.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
