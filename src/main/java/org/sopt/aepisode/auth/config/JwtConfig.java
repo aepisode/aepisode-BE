@@ -1,4 +1,4 @@
-package org.sopt.aepisode.global.config;
+package org.sopt.aepisode.auth.config;
 
 import java.util.Base64;
 import javax.crypto.SecretKey;

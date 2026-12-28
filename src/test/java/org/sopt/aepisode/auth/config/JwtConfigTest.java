@@ -1,4 +1,4 @@
-package org.sopt.aepisode.global.config;
+package org.sopt.aepisode.auth.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

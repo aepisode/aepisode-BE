@@ -1,4 +1,4 @@
-package org.sopt.aepisode.global.config;
+package org.sopt.aepisode.auth.config;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;

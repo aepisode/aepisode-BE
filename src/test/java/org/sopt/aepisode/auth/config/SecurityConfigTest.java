@@ -1,4 +1,4 @@
-package org.sopt.aepisode.global.config;
+package org.sopt.aepisode.auth.config;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertNull;

@@ -1,4 +1,4 @@
-package org.sopt.aepisode.global.config;
+package org.sopt.aepisode.auth.config;
 
 import jakarta.servlet.DispatcherType;
 import org.sopt.aepisode.auth.exception.SecurityExceptionHandler;
