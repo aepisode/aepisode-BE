@@ -86,11 +86,23 @@ public class JwtConfig {
 				new JwtIssuedAtValidator(true),
 				new JwtIssuerValidator(issuer),
 				new JwtAudienceValidator(audience),
-				new JwtClaimValidator<Object>(JwtClaimNames.SUB, this::isValidIdentifier),
+				new JwtClaimValidator<Object>(JwtClaimNames.SUB, this::isValidUserId),
 				new JwtClaimValidator<Object>("sid", this::isValidIdentifier)
 		)));
 
 		return decoder;
+	}
+
+	private boolean isValidUserId(Object claim) {
+		if (!(claim instanceof String userId)) {
+			return false;
+		}
+		try {
+			// 동일한 사용자 ID가 01, +1 등 여러 문자열로 표현되지 않도록 한다.
+			return Long.toString(Long.parseLong(userId)).equals(userId);
+		} catch (NumberFormatException exception) {
+			return false;
+		}
 	}
 
 	private boolean isValidIdentifier(Object claim) {

@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.sopt.aepisode.global.response.BaseResponse;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
@@ -38,7 +39,13 @@ public class GlobalExceptionHandler {
 			request.getMethod(),
 			request.getRequestURI()
 		);
-		return failure(exception.getErrorCode());
+		ErrorCode errorCode = exception.getErrorCode();
+		if (errorCode.getHttpStatus() == HttpStatus.UNAUTHORIZED) {
+			HttpHeaders headers = new HttpHeaders();
+			headers.set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+			return failure(errorCode, headers);
+		}
+		return failure(errorCode);
 	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)

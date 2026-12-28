@@ -40,7 +40,7 @@ class JwtConfigTest {
 					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256);
 					Jwt decoded = context.getBean(JwtDecoder.class).decode(token.getTokenValue());
 
-					assertThat(decoded.getSubject()).isEqualTo("test-user");
+					assertThat(decoded.getSubject()).isEqualTo("123");
 					assertThat(decoded.getClaimAsString("sid")).isEqualTo("test-session");
 					assertThat(decoded.getHeaders().get("alg")).isEqualTo("HS256");
 					assertThat(decoded.getHeaders().get("typ")).isEqualTo("at+jwt");
@@ -164,6 +164,25 @@ class JwtConfigTest {
 		assertInvalidClaims(validClaims().audience(List.of("other-api")).build());
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = {"2147483648", "9223372036854775807", "-9223372036854775808"})
+	void Long_범위의_사용자_식별자를_가진_JWT는_검증에_성공한다(String subject) {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256,
+							validClaims().subject(subject).build());
+					Jwt decoded = context.getBean(JwtDecoder.class).decode(token.getTokenValue());
+
+					assertThat(decoded.getSubject()).isEqualTo(subject);
+				});
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"test-user", "1.5", "9223372036854775808", "-9223372036854775809", "01", "+1", "-0"})
+	void 사용자_식별자가_유효한_Long_문자열이_아니면_JWT_검증에_실패한다(String subject) {
+		assertInvalidClaims(validClaims().subject(subject).build());
+	}
+
 	@Test
 	void 세션_식별자가_문자열이_아닌_JWT는_검증에_실패한다() {
 		assertInvalidClaims(validClaims().claim("sid", 1).build());
@@ -246,7 +265,7 @@ class JwtConfigTest {
 		return JwtClaimsSet.builder()
 				.issuer("aepisode")
 				.audience(List.of("aepisode-api"))
-				.subject("test-user")
+				.subject("123")
 				.claim("sid", "test-session")
 				.issuedAt(now)
 				.expiresAt(now.plusSeconds(60));

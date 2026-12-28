@@ -16,9 +16,11 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -27,7 +29,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextImpl;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -45,7 +46,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(controllers = SecurityConfigTest.ProbeController.class)
-@Import({SecurityConfig.class, JwtConfig.class, SecurityConfigTest.ProbeController.class})
+@Import({SecurityConfig.class, JwtConfig.class, AuthenticatedUserService.class, SecurityConfigTest.ProbeController.class})
 @ActiveProfiles("test")
 class SecurityConfigTest {
 
@@ -138,15 +139,30 @@ class SecurityConfigTest {
 	void 유효한_Bearer_Access_Token으로_요청하면_인증된_사용자를_조회할_수_있다() throws Exception {
 		String token = encodeToken(validClaims().build());
 
-		mockMvc.perform(get("/api/security-principal").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+		mockMvc.perform(get("/api/security-principal")
+					.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+					.param("userId", "999"))
 				.andExpect(status().isOk())
-				.andExpect(content().string("test-user"))
+				.andExpect(content().string("123"))
 				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
 		mockMvc.perform(post("/api/security-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
 				.andExpect(status().isOk())
 				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
 		mockMvc.perform(get("/api/security-principal"))
 				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void JWT가_아닌_인증으로_사용자_조회_요청을_하면_공통_인증_실패_응답을_반환한다() throws Exception {
+		mockMvc.perform(get("/api/security-principal").with(user("test-user")))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_000"))
+				.andExpect(jsonPath("$.error.message").value("인증이 필요합니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
 	}
 
 	@Test
@@ -163,6 +179,20 @@ class SecurityConfigTest {
 				.andExpect(jsonPath("$.error.message").value("인증이 필요합니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()))
 				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"test-user", "9223372036854775808"})
+	void 사용자_식별자가_Long으로_변환되지_않는_Access_Token은_인증에_실패한다(String subject) throws Exception {
+		String token = encodeToken(validClaims().subject(subject).build());
+
+		mockMvc.perform(get("/api/security-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_000"))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
 	}
 
 	@Test
@@ -205,7 +235,7 @@ class SecurityConfigTest {
 		return JwtClaimsSet.builder()
 				.issuer("aepisode")
 				.audience(List.of("aepisode-api"))
-				.subject("test-user")
+				.subject("123")
 				.claim("sid", "test-session")
 				.issuedAt(now)
 				.expiresAt(now.plusSeconds(60));
@@ -218,7 +248,10 @@ class SecurityConfigTest {
 
 	@TestComponent
 	@RestController
+	@RequiredArgsConstructor
 	static class ProbeController {
+
+		private final AuthenticatedUserService authenticatedUserService;
 
 		@GetMapping({
 				"/api/security-probe",
@@ -235,8 +268,8 @@ class SecurityConfigTest {
 		}
 
 		@GetMapping("/api/security-principal")
-		String readPrincipal(Authentication authentication) {
-			return authentication.getName();
+		Long readPrincipal() {
+			return authenticatedUserService.getCurrentUserId();
 		}
 
 		@PostMapping({"/api/security-probe", "/actuator/health"})
