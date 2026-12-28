@@ -1,5 +1,7 @@
 package org.sopt.aepisode.auth.config;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +16,6 @@ import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
-import org.springframework.security.oauth2.jwt.JwtIssuedAtValidator;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.JwtTypeValidator;
@@ -28,6 +29,7 @@ import org.springframework.util.StringUtils;
 public class JwtConfig {
 
 	private static final int MINIMUM_KEY_LENGTH_BYTES = 32;
+	private static final Duration CLOCK_SKEW = Duration.ofSeconds(60);
 
 	@Bean
 	public SecretKey jwtSigningKey(@Value("${jwt.secret}") String secret) {
@@ -63,7 +65,7 @@ public class JwtConfig {
 				.validateType(false)
 				.build();
 
-		JwtTimestampValidator timestampValidator = new JwtTimestampValidator();
+		JwtTimestampValidator timestampValidator = new JwtTimestampValidator(CLOCK_SKEW);
 		timestampValidator.setAllowEmptyExpiryClaim(false);
 
 		MappedJwtClaimSetConverter claimSetConverter = MappedJwtClaimSetConverter.withDefaults(Map.of());
@@ -83,7 +85,7 @@ public class JwtConfig {
 		decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(List.of(
 				timestampValidator,
 				typeValidator,
-				new JwtIssuedAtValidator(true),
+				new JwtClaimValidator<Instant>(JwtClaimNames.IAT, this::isValidIssuedAt),
 				new JwtIssuerValidator(issuer),
 				new JwtAudienceValidator(audience),
 				new JwtClaimValidator<Object>(JwtClaimNames.SUB, this::isValidUserId),
@@ -91,6 +93,11 @@ public class JwtConfig {
 		)));
 
 		return decoder;
+	}
+
+	private boolean isValidIssuedAt(Instant issuedAt) {
+		// 과거 발급 시각은 제한하지 않고 토큰 만료 여부는 exp 검증에 맡긴다.
+		return issuedAt != null && !issuedAt.isAfter(Instant.now().plus(CLOCK_SKEW));
 	}
 
 	private boolean isValidUserId(Object claim) {

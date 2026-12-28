@@ -153,6 +153,19 @@ class SecurityConfigTest {
 	}
 
 	@Test
+	void 발급_후_60초가_지나도_만료되지_않은_Access_Token은_인증에_성공한다() throws Exception {
+		Instant issuedAt = Instant.now().minusSeconds(600);
+		String token = encodeToken(validClaims()
+				.issuedAt(issuedAt)
+				.expiresAt(issuedAt.plusSeconds(1800))
+				.build());
+
+		mockMvc.perform(get("/api/security-principal").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(content().string("123"));
+	}
+
+	@Test
 	void JWT가_아닌_인증으로_사용자_조회_요청을_하면_공통_인증_실패_응답을_반환한다() throws Exception {
 		mockMvc.perform(get("/api/security-principal").with(user("test-user")))
 				.andExpect(status().isUnauthorized())

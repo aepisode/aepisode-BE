@@ -105,7 +105,41 @@ class JwtConfigTest {
 					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
 
 					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
-							.isInstanceOf(JwtValidationException.class);
+							.isInstanceOf(JwtValidationException.class)
+							.hasMessageContaining("Jwt expired at");
+				});
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {90, 600})
+	void 발급_후_60초가_지나도_만료되지_않은_JWT는_검증에_성공한다(int elapsedSeconds) {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					Instant issuedAt = Instant.now().minusSeconds(elapsedSeconds);
+					JwtClaimsSet claims = validClaims()
+							.issuedAt(issuedAt)
+							.expiresAt(issuedAt.plusSeconds(1800))
+							.build();
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+					Jwt decoded = context.getBean(JwtDecoder.class).decode(token.getTokenValue());
+
+					assertThat(decoded.getSubject()).isEqualTo("123");
+				});
+	}
+
+	@Test
+	void 발급_시각이_미래여도_허용_시간_오차_이내인_JWT는_검증에_성공한다() {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					Instant now = Instant.now();
+					JwtClaimsSet claims = validClaims()
+							.issuedAt(now.plusSeconds(30))
+							.expiresAt(now.plusSeconds(180))
+							.build();
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+					Jwt decoded = context.getBean(JwtDecoder.class).decode(token.getTokenValue());
+
+					assertThat(decoded.getSubject()).isEqualTo("123");
 				});
 	}
 
