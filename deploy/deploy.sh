@@ -119,8 +119,15 @@ BACKUP_DIR=".nginx-backup"
 install_nginx_config() {
   rm -rf "$BACKUP_DIR"
   [[ -d "$INCOMING" ]] || return 0
-  mkdir -p "$BACKUP_DIR"
   local f
+  # 올라온 파일이 하나라도 없으면 아무것도 바꾸지 않고 멈춘다 (덮어쓰다 중간에 멈추면 빈 설정 파일이 남는다)
+  for f in "${NGINX_FILES[@]}"; do
+    if [[ ! -f "$INCOMING/$(basename "$f")" ]]; then
+      echo "새 nginx 설정 파일이 없습니다: $(basename "$f"). remote-deploy.sh의 업로드 목록을 확인하세요. 서버 상태는 바뀌지 않았습니다." >&2
+      exit 1
+    fi
+  done
+  mkdir -p "$BACKUP_DIR"
   for f in "${NGINX_FILES[@]}"; do
     if [[ -f "$f" ]]; then
       mkdir -p "$BACKUP_DIR/$(dirname "$f")"
