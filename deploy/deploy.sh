@@ -113,7 +113,11 @@ wait_healthy() {
 # 파일은 같은 자리에 덮어써서(inode 유지) 컨테이너가 새 내용을 보게 한다
 # 검사에 실패하면 이전 설정으로 되돌리고, 앱은 건드리지 않고 실패로 끝낸다
 INCOMING="${INCOMING:-.incoming/nginx}"
-NGINX_FILES=("nginx/nginx.conf" "nginx/conf.d/default.conf" "nginx/conf.d/app.inc" "nginx/https.conf")
+NGINX_FILES=(
+  "nginx/nginx.conf" "nginx/conf.d/default.conf"
+  "nginx/conf.d/proxy.inc" "nginx/conf.d/acme.inc" "nginx/conf.d/app.inc" "nginx/conf.d/api.inc" "nginx/conf.d/dev-api.inc"
+  "nginx/https.conf" "nginx/https-domain.conf" "nginx/https-domain-redirect.inc"
+)
 BACKUP_DIR=".nginx-backup"
 
 install_nginx_config() {

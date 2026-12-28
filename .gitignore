@@ -72,3 +72,7 @@ deploy/.nginx-backup/
 deploy/.nginx-backup.err
 deploy/.image
 deploy/.docker/
+deploy/nginx/conf.d/https/
+deploy/nginx/conf.d/https-domain/
+deploy/.https-backup/
+deploy/.https-backup.conf
