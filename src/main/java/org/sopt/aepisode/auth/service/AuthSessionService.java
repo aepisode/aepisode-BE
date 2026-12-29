@@ -6,15 +6,20 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.domain.RefreshToken;
+import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
 import org.sopt.aepisode.auth.dto.TokenPair;
+import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
+import org.sopt.aepisode.global.exception.BusinessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 public class AuthSessionService {
+
+	private static final String LOGOUT_REASON = "LOGOUT";
 
 	private final AuthSessionRepository authSessionRepository;
 	private final RefreshTokenRepository refreshTokenRepository;
@@ -45,5 +50,20 @@ public class AuthSessionService {
 		return authSessionRepository.findByIdAndGuardianId(sessionId, guardianId)
 				.map(session -> session.isActive(Instant.now()))
 				.orElse(false);
+	}
+
+	@Transactional
+	public void logout(Long guardianId, UUID sessionId, String refreshToken) {
+		String tokenHash = refreshTokenService.hashRefreshToken(refreshToken);
+		AuthSession session = authSessionRepository.findByIdForUpdate(sessionId)
+				.filter(candidate -> candidate.getGuardianId().equals(guardianId))
+				.orElseThrow(() -> new BusinessException(AuthErrorCode.AUTHENTICATION_REQUIRED));
+		refreshTokenRepository.findSessionIdByTokenHash(tokenHash)
+				.filter(sessionId::equals)
+				.orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
+
+		session.revoke(Instant.now(), LOGOUT_REASON);
+		refreshTokenRepository.findAllBySessionIdAndStatus(sessionId, RefreshTokenStatus.ACTIVE)
+				.forEach(RefreshToken::revoke);
 	}
 }

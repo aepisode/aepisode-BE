@@ -5,10 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,8 +24,10 @@ import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
 import org.sopt.aepisode.auth.dto.TokenPair;
+import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
+import org.sopt.aepisode.global.exception.BusinessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -117,6 +122,108 @@ class AuthSessionServiceTest {
 		TokenPair tokens = new TokenPair(ACCESS_TOKEN, "test-refresh-token");
 
 		assertThat(tokens.toString()).doesNotContain(tokens.accessToken(), tokens.refreshToken());
+	}
+
+	@Test
+	void 같은_세션의_RT로_로그아웃하면_세션과_활성_RT를_폐기한다() {
+		String refreshToken = refreshTokenService.generateRefreshToken();
+		String tokenHash = refreshTokenService.hashRefreshToken(refreshToken);
+		Instant now = Instant.now();
+		AuthSession session = stubLogoutSession(GUARDIAN_ID);
+		RefreshToken token = new RefreshToken(SESSION_ID, tokenHash, now, now.plusSeconds(3600));
+		when(refreshTokenRepository.findSessionIdByTokenHash(tokenHash)).thenReturn(Optional.of(SESSION_ID));
+		when(refreshTokenRepository.findAllBySessionIdAndStatus(SESSION_ID, RefreshTokenStatus.ACTIVE))
+				.thenReturn(List.of(token));
+
+		authSessionService.logout(GUARDIAN_ID, SESSION_ID, refreshToken);
+
+		InOrder order = inOrder(authSessionRepository, refreshTokenRepository);
+		order.verify(authSessionRepository).findByIdForUpdate(SESSION_ID);
+		order.verify(refreshTokenRepository).findSessionIdByTokenHash(tokenHash);
+		order.verify(refreshTokenRepository).findAllBySessionIdAndStatus(SESSION_ID, RefreshTokenStatus.ACTIVE);
+		assertThat(session.isActive(Instant.now())).isFalse();
+		assertThat(session.getRevokedAt()).isNotNull();
+		assertThat(session.getRevokeReason()).isEqualTo("LOGOUT");
+		assertThat(token.getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+		verifyNoInteractions(accessTokenService);
+	}
+
+	@Test
+	void 다른_세션의_RT로_로그아웃하면_어느_세션도_폐기하지_않는다() {
+		String refreshToken = refreshTokenService.generateRefreshToken();
+		String tokenHash = refreshTokenService.hashRefreshToken(refreshToken);
+		AuthSession session = stubLogoutSession(GUARDIAN_ID);
+		when(refreshTokenRepository.findSessionIdByTokenHash(tokenHash)).thenReturn(Optional.of(UUID.randomUUID()));
+
+		assertThatThrownBy(() -> authSessionService.logout(GUARDIAN_ID, SESSION_ID, refreshToken))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN));
+
+		assertThat(session.isRevoked()).isFalse();
+		InOrder order = inOrder(authSessionRepository, refreshTokenRepository);
+		order.verify(authSessionRepository).findByIdForUpdate(SESSION_ID);
+		order.verify(refreshTokenRepository).findSessionIdByTokenHash(tokenHash);
+		verifyNoMoreInteractions(authSessionRepository, refreshTokenRepository);
+	}
+
+	@Test
+	void 저장되지_않은_RT로_로그아웃하면_세션을_폐기하지_않는다() {
+		String refreshToken = refreshTokenService.generateRefreshToken();
+		AuthSession session = stubLogoutSession(GUARDIAN_ID);
+		when(refreshTokenRepository.findSessionIdByTokenHash(refreshTokenService.hashRefreshToken(refreshToken)))
+				.thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> authSessionService.logout(GUARDIAN_ID, SESSION_ID, refreshToken))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN));
+
+		assertThat(session.isRevoked()).isFalse();
+	}
+
+	@Test
+	void 세션_소유자가_다르면_로그아웃할_수_없다() {
+		AuthSession session = stubLogoutSession(2L);
+		String refreshToken = refreshTokenService.generateRefreshToken();
+
+		assertThatThrownBy(() -> authSessionService.logout(GUARDIAN_ID, SESSION_ID, refreshToken))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.AUTHENTICATION_REQUIRED));
+
+		assertThat(session.isRevoked()).isFalse();
+		verifyNoInteractions(refreshTokenRepository, accessTokenService);
+	}
+
+	@Test
+	void 형식이_잘못된_RT로_로그아웃하면_세션을_조회하지_않는다() {
+		assertThatThrownBy(() -> authSessionService.logout(GUARDIAN_ID, SESSION_ID, "invalid"))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN));
+
+		verifyNoInteractions(authSessionRepository, refreshTokenRepository, accessTokenService);
+	}
+
+	@Test
+	void 이미_폐기된_세션의_로그아웃_처리를_반복해도_기존_폐기_이력을_유지한다() {
+		String refreshToken = refreshTokenService.generateRefreshToken();
+		String tokenHash = refreshTokenService.hashRefreshToken(refreshToken);
+		AuthSession session = stubLogoutSession(GUARDIAN_ID);
+		Instant revokedAt = Instant.now().minusSeconds(10);
+		session.revoke(revokedAt, "REUSE_DETECTED");
+		when(refreshTokenRepository.findSessionIdByTokenHash(tokenHash)).thenReturn(Optional.of(SESSION_ID));
+		when(refreshTokenRepository.findAllBySessionIdAndStatus(SESSION_ID, RefreshTokenStatus.ACTIVE))
+				.thenReturn(List.of());
+
+		authSessionService.logout(GUARDIAN_ID, SESSION_ID, refreshToken);
+
+		assertThat(session.getRevokedAt()).isEqualTo(revokedAt);
+		assertThat(session.getRevokeReason()).isEqualTo("REUSE_DETECTED");
+	}
+
+	private AuthSession stubLogoutSession(Long guardianId) {
+		AuthSession session = new AuthSession(guardianId, Instant.now().plusSeconds(3600));
+		ReflectionTestUtils.setField(session, "id", SESSION_ID);
+		when(authSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
+		return session;
 	}
 
 	private void stubSessionSave() {

@@ -97,6 +97,32 @@ class AuthSessionServiceIntegrationTest {
 	}
 
 	@Test
+	void 현재_기기에서_로그아웃하면_같은_보호자의_다른_기기는_로그인_상태를_유지한다() {
+		Long guardianId = insertGuardian();
+		when(accessTokenService.issueAccessToken(eq(guardianId), any(UUID.class))).thenReturn("test-access-token");
+		TokenPair first = authSessionService.createSession(guardianId);
+		TokenPair second = authSessionService.createSession(guardianId);
+		UUID firstSessionId = refreshTokenRepository
+				.findSessionIdByTokenHash(refreshTokenService.hashRefreshToken(first.refreshToken())).orElseThrow();
+		UUID secondSessionId = refreshTokenRepository
+				.findSessionIdByTokenHash(refreshTokenService.hashRefreshToken(second.refreshToken())).orElseThrow();
+		entityManager.clear();
+
+		authSessionService.logout(guardianId, firstSessionId, first.refreshToken());
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(authSessionService.isActiveSession(firstSessionId, guardianId)).isFalse();
+		assertThat(authSessionService.isActiveSession(secondSessionId, guardianId)).isTrue();
+		assertThat(authSessionRepository.findById(firstSessionId).orElseThrow().getRevokeReason())
+				.isEqualTo("LOGOUT");
+		assertThat(refreshTokenRepository.findByTokenHash(refreshTokenService.hashRefreshToken(first.refreshToken()))
+				.orElseThrow().getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+		assertThat(refreshTokenRepository.findByTokenHash(refreshTokenService.hashRefreshToken(second.refreshToken()))
+				.orElseThrow().getStatus()).isEqualTo(RefreshTokenStatus.ACTIVE);
+	}
+
+	@Test
 	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	void Access_Token_발급에_실패하면_세션과_Refresh_Token은_함께_롤백된다() {
 		UUID sessionId = new TransactionTemplate(transactionManager).execute(status -> {

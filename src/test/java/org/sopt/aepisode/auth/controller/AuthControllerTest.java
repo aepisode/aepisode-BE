@@ -1,9 +1,13 @@
 package org.sopt.aepisode.auth.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -20,9 +24,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.auth.config.JwtConfig;
 import org.sopt.aepisode.auth.config.SecurityConfig;
+import org.sopt.aepisode.auth.dto.LogoutRequest;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.exception.RefreshTokenReuseException;
+import org.sopt.aepisode.auth.service.AccessTokenService;
 import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.sopt.aepisode.global.exception.BusinessException;
@@ -39,19 +45,28 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 @WebMvcTest(controllers = AuthController.class)
-@Import({SecurityConfig.class, JwtConfig.class})
+@Import({SecurityConfig.class, JwtConfig.class, AccessTokenService.class})
 @ActiveProfiles("test")
 class AuthControllerTest {
 
 	private static final String REFRESH_PATH = "/api/v1/auth/token/refresh";
+	private static final String LOGOUT_PATH = "/api/v1/auth/logout";
+	private static final Long GUARDIAN_ID = 1L;
+	private static final UUID SESSION_ID = UUID.randomUUID();
 	private static final String REFRESH_TOKEN = "test-refresh-token";
 	private static final UUID REQUEST_ID = UUID.randomUUID();
 	private static final String REQUEST_BODY = """
 			{"refreshToken":"%s","requestId":"%s"}
 			""".formatted(REFRESH_TOKEN, REQUEST_ID);
+	private static final String LOGOUT_BODY = """
+			{"refreshToken":"%s"}
+			""".formatted(REFRESH_TOKEN);
 
 	@Autowired
 	private MockMvc mockMvc;
+
+	@Autowired
+	private AccessTokenService accessTokenService;
 
 	@MockitoBean
 	private TokenReissueService tokenReissueService;
@@ -159,6 +174,115 @@ class AuthControllerTest {
 				.header(HttpHeaders.AUTHORIZATION, "Bearer invalid-access-token"))
 				.andExpect(status().isUnauthorized());
 		verifyNoInteractions(tokenReissueService, authSessionService);
+	}
+
+	@Test
+	void 유효한_AT와_RT로_로그아웃하면_인증된_세션을_폐기하고_200을_반환한다() throws Exception {
+		String accessToken = stubAuthenticatedSession();
+
+		mockMvc.perform(post(LOGOUT_PATH)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(LOGOUT_BODY))
+				.andExpect(status().isOk())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.success").value(true))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error").value(nullValue()))
+				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
+
+		verify(authSessionService).logout(GUARDIAN_ID, SESSION_ID, REFRESH_TOKEN);
+		verifyNoInteractions(tokenReissueService);
+	}
+
+	@Test
+	void AT_없이_로그아웃을_요청하면_인증에_실패한다() throws Exception {
+		mockMvc.perform(post(LOGOUT_PATH).contentType(MediaType.APPLICATION_JSON).content(LOGOUT_BODY))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_000"))
+				.andExpect(jsonPath("$.error.message").value("인증이 필요합니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+		verifyNoInteractions(tokenReissueService, authSessionService);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"{}", "{\"refreshToken\":null}", "{\"refreshToken\":\" \"}"})
+	void 유효한_AT로_RT_없이_로그아웃을_요청하면_400을_반환한다(String body) throws Exception {
+		String accessToken = stubAuthenticatedSession();
+
+		mockMvc.perform(post(LOGOUT_PATH)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("COMMON_400_002"))
+				.andExpect(jsonPath("$.error.message").value("입력값이 올바르지 않습니다."))
+				.andExpect(jsonPath("$.error.errorMessage").isNotEmpty())
+				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+		verify(authSessionService).isActiveSession(SESSION_ID, GUARDIAN_ID);
+		verifyNoMoreInteractions(authSessionService);
+		verifyNoInteractions(tokenReissueService);
+	}
+
+	@Test
+	void AT와_같은_세션에_속하지_않는_RT로_로그아웃하면_401을_반환한다() throws Exception {
+		String accessToken = stubAuthenticatedSession();
+		doThrow(new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN))
+				.when(authSessionService).logout(GUARDIAN_ID, SESSION_ID, REFRESH_TOKEN);
+
+		mockMvc.perform(post(LOGOUT_PATH)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(LOGOUT_BODY))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_005"))
+				.andExpect(jsonPath("$.error.message").value("재발급 토큰이 유효하지 않습니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+	}
+
+	@Test
+	void 로그아웃_후_같은_AT로_재요청하면_세션_인증에_실패한다() throws Exception {
+		String accessToken = accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID);
+		when(authSessionService.isActiveSession(SESSION_ID, GUARDIAN_ID)).thenReturn(true, false);
+
+		mockMvc.perform(post(LOGOUT_PATH)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(LOGOUT_BODY))
+				.andExpect(status().isOk());
+		mockMvc.perform(post(LOGOUT_PATH)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(LOGOUT_BODY))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_000"))
+				.andExpect(jsonPath("$.error.message").value("인증이 필요합니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+
+		verify(authSessionService, times(2)).isActiveSession(SESSION_ID, GUARDIAN_ID);
+		verify(authSessionService).logout(GUARDIAN_ID, SESSION_ID, REFRESH_TOKEN);
+		verifyNoMoreInteractions(authSessionService);
+	}
+
+	@Test
+	void 로그아웃_요청을_문자열로_변환하면_RT_원문을_노출하지_않는다() {
+		assertThat(new LogoutRequest(REFRESH_TOKEN).toString()).doesNotContain(REFRESH_TOKEN);
+	}
+
+	private String stubAuthenticatedSession() {
+		when(authSessionService.isActiveSession(SESSION_ID, GUARDIAN_ID)).thenReturn(true);
+		return accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID);
 	}
 
 	private void stubTokenPair() {

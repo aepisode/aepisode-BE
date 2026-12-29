@@ -26,6 +26,7 @@ import org.sopt.aepisode.auth.exception.RefreshTokenReuseException;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.global.config.JpaAuditingConfig;
+import org.sopt.aepisode.global.exception.BusinessException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -44,12 +45,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
-@Import({JpaAuditingConfig.class, TokenReissueService.class, RefreshTokenService.class})
+@Import({JpaAuditingConfig.class, TokenReissueService.class, AuthSessionService.class, RefreshTokenService.class})
 @ActiveProfiles("test")
 class TokenReissueServiceIntegrationTest {
 
 	@Autowired
 	private TokenReissueService tokenReissueService;
+
+	@Autowired
+	private AuthSessionService authSessionService;
 
 	@Autowired
 	private RefreshTokenService refreshTokenService;
@@ -244,6 +248,133 @@ class TokenReissueServiceIntegrationTest {
 			verify(accessTokenService).issueAccessToken(fixture.guardianId(), fixture.sessionId());
 		} finally {
 			releaseFirstSigning.countDown();
+			executor.shutdownNow();
+			try {
+				assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+			} finally {
+				deleteFixture(fixture);
+			}
+		}
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void 재발급_중_기존_RT로_로그아웃하면_새로_발급된_RT까지_폐기한다() throws Exception {
+		Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> createFixture());
+		CountDownLatch signingStarted = new CountDownLatch(1);
+		CountDownLatch releaseSigning = new CountDownLatch(1);
+		CountDownLatch logoutStarted = new CountDownLatch(1);
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			when(accessTokenService.issueAccessToken(fixture.guardianId(), fixture.sessionId())).thenAnswer(invocation -> {
+				signingStarted.countDown();
+				if (!releaseSigning.await(10, TimeUnit.SECONDS)) {
+					throw new IllegalStateException("재발급 응답 대기 시간 초과");
+				}
+				return "test-access-token";
+			});
+			Future<TokenPair> reissue = executor.submit(() ->
+					tokenReissueService.reissue(fixture.refreshToken(), UUID.randomUUID()));
+			assertThat(signingStarted.await(10, TimeUnit.SECONDS)).isTrue();
+			Future<?> logout = executor.submit(() -> {
+				logoutStarted.countDown();
+				authSessionService.logout(fixture.guardianId(), fixture.sessionId(), fixture.refreshToken());
+			});
+			assertThat(logoutStarted.await(10, TimeUnit.SECONDS)).isTrue();
+			assertThatThrownBy(() -> logout.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+
+			releaseSigning.countDown();
+			TokenPair tokens = reissue.get(10, TimeUnit.SECONDS);
+			logout.get(10, TimeUnit.SECONDS);
+
+			RefreshToken previous = findToken(fixture.refreshToken());
+			assertThat(previous.getStatus()).isEqualTo(RefreshTokenStatus.USED);
+			assertThat(previous.getReuseDetectedAt()).isNull();
+			assertThat(findToken(tokens.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+			assertThat(authSessionRepository.findById(fixture.sessionId()).orElseThrow().getRevokeReason())
+					.isEqualTo("LOGOUT");
+			assertThat(authSessionService.isActiveSession(fixture.sessionId(), fixture.guardianId())).isFalse();
+			assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(fixture.sessionId(), RefreshTokenStatus.ACTIVE))
+					.isEmpty();
+		} finally {
+			releaseSigning.countDown();
+			executor.shutdownNow();
+			try {
+				assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+			} finally {
+				deleteFixture(fixture);
+			}
+		}
+	}
+
+	@Test
+	void 재발급_재시도로_이미_폐기된_RT를_제출해도_같은_세션을_로그아웃할_수_있다() {
+		Fixture fixture = createFixture();
+		UUID requestId = UUID.randomUUID();
+		when(accessTokenService.issueAccessToken(fixture.guardianId(), fixture.sessionId())).thenReturn("test-access-token");
+		entityManager.clear();
+
+		TokenPair first = tokenReissueService.reissue(fixture.refreshToken(), requestId);
+		entityManager.flush();
+		entityManager.clear();
+		TokenPair recovered = tokenReissueService.reissue(fixture.refreshToken(), requestId);
+		entityManager.flush();
+		entityManager.clear();
+		assertThat(findToken(first.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+		entityManager.clear();
+
+		authSessionService.logout(fixture.guardianId(), fixture.sessionId(), first.refreshToken());
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(authSessionService.isActiveSession(fixture.sessionId(), fixture.guardianId())).isFalse();
+		assertThat(findToken(first.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+		assertThat(findToken(recovered.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+		assertThat(findToken(fixture.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.USED);
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void 로그아웃_중_재발급을_요청하면_새_토큰을_발급하지_않는다() throws Exception {
+		Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> createFixture());
+		CountDownLatch logoutProcessed = new CountDownLatch(1);
+		CountDownLatch releaseLogout = new CountDownLatch(1);
+		CountDownLatch reissueStarted = new CountDownLatch(1);
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			Future<?> logout = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+				authSessionService.logout(fixture.guardianId(), fixture.sessionId(), fixture.refreshToken());
+				logoutProcessed.countDown();
+				try {
+					if (!releaseLogout.await(10, TimeUnit.SECONDS)) {
+						throw new IllegalStateException("로그아웃 커밋 대기 시간 초과");
+					}
+				} catch (InterruptedException exception) {
+					Thread.currentThread().interrupt();
+					throw new IllegalStateException(exception);
+				}
+			}));
+			assertThat(logoutProcessed.await(10, TimeUnit.SECONDS)).isTrue();
+			Future<TokenPair> reissue = executor.submit(() -> {
+				reissueStarted.countDown();
+				return tokenReissueService.reissue(fixture.refreshToken(), UUID.randomUUID());
+			});
+			assertThat(reissueStarted.await(10, TimeUnit.SECONDS)).isTrue();
+			assertThatThrownBy(() -> reissue.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+
+			releaseLogout.countDown();
+			logout.get(10, TimeUnit.SECONDS);
+			assertThatThrownBy(() -> reissue.get(10, TimeUnit.SECONDS))
+					.isInstanceOfSatisfying(ExecutionException.class, exception ->
+							assertThat(exception.getCause()).isInstanceOfSatisfying(BusinessException.class,
+									businessException -> assertThat(businessException.getErrorCode())
+											.isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN)));
+			assertThat(findToken(fixture.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+			assertThat(authSessionService.isActiveSession(fixture.sessionId(), fixture.guardianId())).isFalse();
+			assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(fixture.sessionId(), RefreshTokenStatus.ACTIVE))
+					.isEmpty();
+		} finally {
+			releaseLogout.countDown();
 			executor.shutdownNow();
 			try {
 				assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
