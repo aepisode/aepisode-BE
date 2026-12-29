@@ -3,6 +3,7 @@ package org.sopt.aepisode.auth.service;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
@@ -10,7 +11,6 @@ import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 @Service
 public class AccessTokenService {
@@ -36,11 +36,11 @@ public class AccessTokenService {
 		this.expirationSeconds = expirationSeconds;
 	}
 
-	public String issueAccessToken(Long userId, String sessionId) {
+	public String issueAccessToken(Long userId, UUID sessionId) {
 		if (userId == null) {
 			throw new IllegalArgumentException("사용자 식별자가 필요합니다.");
 		}
-		if (!StringUtils.hasText(sessionId)) {
+		if (sessionId == null) {
 			throw new IllegalArgumentException("세션 식별자가 필요합니다.");
 		}
 
@@ -49,7 +49,7 @@ public class AccessTokenService {
 				.issuer(issuer)
 				.audience(List.of(audience))
 				.subject(userId.toString())
-				.claim("sid", sessionId)
+				.claim("sid", sessionId.toString())
 				.issuedAt(issuedAt)
 				.expiresAt(issuedAt.plusSeconds(expirationSeconds))
 				.build();

@@ -8,9 +8,9 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.auth.config.JwtConfig;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -23,6 +23,7 @@ class AccessTokenServiceTest {
 	private static final String ISSUER = "test-issuer";
 	private static final String AUDIENCE = "test-audience";
 	private static final long EXPIRATION_SECONDS = 1800;
+	private static final UUID SESSION_ID = UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
 
 	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
 			.withPropertyValues(
@@ -40,14 +41,14 @@ class AccessTokenServiceTest {
 			AccessTokenService accessTokenService = context.getBean(AccessTokenService.class);
 			Instant before = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 
-			String token = accessTokenService.issueAccessToken(123L, "test-session");
+			String token = accessTokenService.issueAccessToken(123L, SESSION_ID);
 			Jwt jwt = context.getBean(JwtDecoder.class).decode(token);
 			Instant after = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 
 			assertThat(jwt.getClaimAsString("iss")).isEqualTo(ISSUER);
 			assertThat(jwt.getAudience()).containsExactly(AUDIENCE);
 			assertThat(jwt.getSubject()).isEqualTo("123");
-			assertThat(jwt.getClaimAsString("sid")).isEqualTo("test-session");
+			assertThat(jwt.getClaimAsString("sid")).isEqualTo(SESSION_ID.toString());
 			assertThat(jwt.getIssuedAt()).isBetween(before, after);
 			assertThat(jwt.getExpiresAt()).isEqualTo(jwt.getIssuedAt().plusSeconds(EXPIRATION_SECONDS));
 			assertThat(jwt.getHeaders().get("alg")).isEqualTo("HS256");
@@ -60,7 +61,7 @@ class AccessTokenServiceTest {
 	void 만료_기간_설정이_변경되면_발급되는_Access_Token에_반영된다() {
 		contextRunner.withPropertyValues("jwt.access-token-expiration-seconds=600")
 				.run(context -> {
-					String token = context.getBean(AccessTokenService.class).issueAccessToken(123L, "test-session");
+					String token = context.getBean(AccessTokenService.class).issueAccessToken(123L, SESSION_ID);
 					Jwt jwt = context.getBean(JwtDecoder.class).decode(token);
 
 					assertThat(jwt.getExpiresAt()).isEqualTo(jwt.getIssuedAt().plusSeconds(600));
@@ -70,7 +71,7 @@ class AccessTokenServiceTest {
 	@Test
 	void Long_범위의_사용자_식별자가_있으면_원본_값을_유지하여_Access_Token을_발급한다() {
 		contextRunner.run(context -> {
-			String token = context.getBean(AccessTokenService.class).issueAccessToken(Long.MAX_VALUE, "test-session");
+			String token = context.getBean(AccessTokenService.class).issueAccessToken(Long.MAX_VALUE, SESSION_ID);
 			Jwt jwt = context.getBean(JwtDecoder.class).decode(token);
 
 			assertThat(jwt.getSubject()).isEqualTo(Long.toString(Long.MAX_VALUE));
@@ -81,17 +82,15 @@ class AccessTokenServiceTest {
 	void 사용자_식별자가_없으면_Access_Token을_발급할_수_없다() {
 		AccessTokenService service = new AccessTokenService(mock(JwtEncoder.class), ISSUER, AUDIENCE, EXPIRATION_SECONDS);
 
-		assertThatThrownBy(() -> service.issueAccessToken(null, "test-session"))
+		assertThatThrownBy(() -> service.issueAccessToken(null, SESSION_ID))
 				.isInstanceOf(IllegalArgumentException.class);
 	}
 
-	@ParameterizedTest
-	@NullAndEmptySource
-	@ValueSource(strings = {" ", "\t", "\n"})
-	void 세션_식별자가_없으면_Access_Token을_발급할_수_없다(String sessionId) {
+	@Test
+	void 세션_식별자가_없으면_Access_Token을_발급할_수_없다() {
 		AccessTokenService service = new AccessTokenService(mock(JwtEncoder.class), ISSUER, AUDIENCE, EXPIRATION_SECONDS);
 
-		assertThatThrownBy(() -> service.issueAccessToken(123L, sessionId))
+		assertThatThrownBy(() -> service.issueAccessToken(123L, null))
 				.isInstanceOf(IllegalArgumentException.class);
 	}
 

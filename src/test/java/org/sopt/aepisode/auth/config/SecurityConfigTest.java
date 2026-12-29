@@ -148,7 +148,7 @@ class SecurityConfigTest {
 
 	@Test
 	void 유효한_Bearer_Access_Token으로_요청하면_인증된_사용자를_조회할_수_있다() throws Exception {
-		String token = accessTokenService.issueAccessToken(123L, "test-session");
+		String token = accessTokenService.issueAccessToken(123L, UUID.randomUUID());
 
 		mockMvc.perform(get("/api/security-principal")
 					.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
