@@ -39,4 +39,29 @@ public class AuthSession extends BaseTimeEntity {
 		this.guardianId = Objects.requireNonNull(guardianId);
 		this.expiresAt = Objects.requireNonNull(expiresAt);
 	}
+
+	public boolean isExpired(Instant now) {
+		return !expiresAt.isAfter(now);
+	}
+
+	public boolean isRevoked() {
+		return revokedAt != null;
+	}
+
+	public boolean isActive(Instant now) {
+		return !isRevoked() && !isExpired(now);
+	}
+
+	public void revoke(Instant revokedAt, String revokeReason) {
+		if (isRevoked()) {
+			return;
+		}
+		Objects.requireNonNull(revokedAt);
+		if (revokeReason == null || revokeReason.isBlank()) {
+			throw new IllegalArgumentException("세션 폐기 사유가 필요합니다.");
+		}
+
+		this.revokedAt = revokedAt;
+		this.revokeReason = revokeReason;
+	}
 }
