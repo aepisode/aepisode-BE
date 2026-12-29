@@ -28,7 +28,7 @@ public class SecurityExceptionHandler implements AuthenticationEntryPoint, Acces
 			AuthenticationException exception
 	) throws IOException {
 		response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-		writeFailure(response, AuthErrorCode.AUTHENTICATION_REQUIRED);
+		writeFailure(response, AuthErrorCode.INVALID_LOGIN);
 	}
 
 	@Override

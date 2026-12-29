@@ -44,8 +44,8 @@ class SecurityExceptionHandlerTest {
 				  "success": false,
 				  "data": null,
 				  "error": {
-				    "code": "AUTH_401_000",
-				    "message": "인증이 필요합니다.",
+				    "code": "AUTH_401_008",
+				    "message": "로그인이 필요합니다.",
 				    "errorMessage": null
 				  }
 				}

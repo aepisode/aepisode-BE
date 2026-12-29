@@ -14,18 +14,18 @@ public class AuthenticatedUserService {
 		Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 		if (!(authentication instanceof JwtAuthenticationToken jwtAuthentication)
 				|| !jwtAuthentication.isAuthenticated()) {
-			throw new BusinessException(AuthErrorCode.AUTHENTICATION_REQUIRED);
+			throw new BusinessException(AuthErrorCode.INVALID_LOGIN);
 		}
 
 		String subject = jwtAuthentication.getToken().getSubject();
 		try {
 			Long userId = Long.valueOf(subject);
 			if (!userId.toString().equals(subject)) {
-				throw new BusinessException(AuthErrorCode.AUTHENTICATION_REQUIRED);
+				throw new BusinessException(AuthErrorCode.INVALID_LOGIN);
 			}
 			return userId;
 		} catch (NumberFormatException exception) {
-			throw new BusinessException(AuthErrorCode.AUTHENTICATION_REQUIRED);
+			throw new BusinessException(AuthErrorCode.INVALID_LOGIN);
 		}
 	}
 }

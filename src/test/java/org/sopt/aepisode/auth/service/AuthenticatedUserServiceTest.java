@@ -104,7 +104,7 @@ class AuthenticatedUserServiceTest {
 	private void assertAuthenticationRequired() {
 		assertThatThrownBy(authenticatedUserService::getCurrentUserId)
 				.isInstanceOfSatisfying(BusinessException.class, exception ->
-						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.AUTHENTICATION_REQUIRED)
+						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_LOGIN)
 				);
 	}
 }
