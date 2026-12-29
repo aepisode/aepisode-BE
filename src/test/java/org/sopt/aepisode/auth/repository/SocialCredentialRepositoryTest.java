@@ -69,9 +69,9 @@ class SocialCredentialRepositoryTest {
 	@Test
 	void 보호자와_소셜_로그인_제공자가_일치하는_인증_정보만_조회된다() {
 		Long guardianId = insertGuardian(SocialProvider.APPLE);
-		Long otherGuardianId = insertGuardian(SocialProvider.GOOGLE);
+		Long otherGuardianId = insertGuardian(SocialProvider.APPLE);
 		SocialCredential credential = saveCredential(guardianId, SocialProvider.APPLE);
-		saveCredential(otherGuardianId, SocialProvider.GOOGLE);
+		SocialCredential otherCredential = saveCredential(otherGuardianId, SocialProvider.APPLE);
 		entityManager.clear();
 
 		assertThat(repository.findByGuardianIdAndProvider(guardianId, SocialProvider.APPLE))
@@ -79,10 +79,24 @@ class SocialCredentialRepositoryTest {
 				.extracting(SocialCredential::getId)
 				.isEqualTo(credential.getId());
 		assertThat(repository.findByGuardianIdAndProvider(guardianId, SocialProvider.GOOGLE)).isEmpty();
-		assertThat(repository.findByGuardianIdAndProvider(otherGuardianId, SocialProvider.APPLE)).isEmpty();
+		assertThat(repository.findByGuardianIdAndProvider(otherGuardianId, SocialProvider.APPLE))
+				.get()
+				.extracting(SocialCredential::getId)
+				.isEqualTo(otherCredential.getId());
 		assertThat(repository.findAllByGuardianId(guardianId))
 				.extracting(SocialCredential::getId)
 				.containsExactly(credential.getId());
+	}
+
+	@Test
+	void Google_보호자의_소셜_인증_정보를_저장하지_않으면_조회_결과가_비어_있다() {
+		Long guardianId = insertGuardian(SocialProvider.GOOGLE);
+		Long appleGuardianId = insertGuardian(SocialProvider.APPLE);
+		saveCredential(appleGuardianId, SocialProvider.APPLE);
+		entityManager.clear();
+
+		assertThat(repository.findByGuardianIdAndProvider(guardianId, SocialProvider.GOOGLE)).isEmpty();
+		assertThat(repository.findAllByGuardianId(guardianId)).isEmpty();
 	}
 
 	@Test

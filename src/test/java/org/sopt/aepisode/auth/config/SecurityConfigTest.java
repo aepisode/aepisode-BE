@@ -16,6 +16,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -209,6 +210,21 @@ class SecurityConfigTest {
 	}
 
 	@Test
+	void 세션_식별자가_UUID_형식이_아닌_Access_Token은_인증에_실패한다() throws Exception {
+		String token = encodeToken(validClaims().claim("sid", "test-session").build());
+
+		mockMvc.perform(get("/api/security-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_000"))
+				.andExpect(jsonPath("$.error.message").value("인증이 필요합니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+	}
+
+	@Test
 	void Query_Parameter로_Access_Token을_전달하면_인증되지_않는다() throws Exception {
 		String token = encodeToken(validClaims().build());
 
@@ -249,7 +265,7 @@ class SecurityConfigTest {
 				.issuer("aepisode")
 				.audience(List.of("aepisode-api"))
 				.subject("123")
-				.claim("sid", "test-session")
+				.claim("sid", UUID.randomUUID().toString())
 				.issuedAt(now)
 				.expiresAt(now.plusSeconds(60));
 	}

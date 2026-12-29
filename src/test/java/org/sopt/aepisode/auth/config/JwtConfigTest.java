@@ -28,6 +28,8 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
 class JwtConfigTest {
 
+	private static final String SESSION_ID = "550e8400-e29b-41d4-a716-446655440000";
+
 	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
 			.withPropertyValues("jwt.issuer=aepisode", "jwt.audience=aepisode-api")
 			.withUserConfiguration(JwtConfig.class);
@@ -41,7 +43,7 @@ class JwtConfigTest {
 					Jwt decoded = context.getBean(JwtDecoder.class).decode(token.getTokenValue());
 
 					assertThat(decoded.getSubject()).isEqualTo("123");
-					assertThat(decoded.getClaimAsString("sid")).isEqualTo("test-session");
+					assertThat(decoded.getClaimAsString("sid")).isEqualTo(SESSION_ID);
 					assertThat(decoded.getHeaders().get("alg")).isEqualTo("HS256");
 					assertThat(decoded.getHeaders().get("typ")).isEqualTo("at+jwt");
 				});
@@ -222,6 +224,12 @@ class JwtConfigTest {
 		assertInvalidClaims(validClaims().claim("sid", 1).build());
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = {"test-session", "1-1-1-1-1", "550E8400-E29B-41D4-A716-446655440000"})
+	void 세션_식별자가_표준_UUID_문자열이_아니면_JWT_검증에_실패한다(String sessionId) {
+		assertInvalidClaims(validClaims().claim("sid", sessionId).build());
+	}
+
 	@Test
 	void 허용_시간_오차를_넘겨_발급_시각이_미래인_JWT는_검증에_실패한다() {
 		Instant now = Instant.now();
@@ -300,7 +308,7 @@ class JwtConfigTest {
 				.issuer("aepisode")
 				.audience(List.of("aepisode-api"))
 				.subject("123")
-				.claim("sid", "test-session")
+				.claim("sid", SESSION_ID)
 				.issuedAt(now)
 				.expiresAt(now.plusSeconds(60));
 	}

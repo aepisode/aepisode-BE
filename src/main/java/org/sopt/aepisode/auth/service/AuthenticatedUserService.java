@@ -10,7 +10,6 @@ import org.springframework.stereotype.Service;
 @Service
 public class AuthenticatedUserService {
 
-	// TODO: ERD 확정 후 사용자 PK의 BIGINT 자료형과 일치하는지 확인한다.
 	public Long getCurrentUserId() {
 		Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 		if (!(authentication instanceof JwtAuthenticationToken jwtAuthentication)

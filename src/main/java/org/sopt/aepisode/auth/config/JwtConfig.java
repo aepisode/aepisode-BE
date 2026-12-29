@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
@@ -23,7 +24,6 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
-import org.springframework.util.StringUtils;
 
 @Configuration
 public class JwtConfig {
@@ -78,7 +78,6 @@ public class JwtConfig {
 			return convertedClaims;
 		});
 
-		// TODO: 토큰 Claim 및 세션 식별자 정책 합의 후 AT 발급 규격과 함께 확정한다.
 		// 기본 JWT 유형 대신 Access Token 유형을 명시적으로 검증한다.
 		JwtTypeValidator typeValidator = new JwtTypeValidator("at+jwt");
 		typeValidator.setAllowEmpty(false);
@@ -89,7 +88,7 @@ public class JwtConfig {
 				new JwtIssuerValidator(issuer),
 				new JwtAudienceValidator(audience),
 				new JwtClaimValidator<Object>(JwtClaimNames.SUB, this::isValidUserId),
-				new JwtClaimValidator<Object>("sid", this::isValidIdentifier)
+				new JwtClaimValidator<Object>("sid", this::isValidSessionId)
 		)));
 
 		return decoder;
@@ -112,7 +111,15 @@ public class JwtConfig {
 		}
 	}
 
-	private boolean isValidIdentifier(Object claim) {
-		return claim instanceof String identifier && StringUtils.hasText(identifier);
+	private boolean isValidSessionId(Object claim) {
+		if (!(claim instanceof String sessionId)) {
+			return false;
+		}
+		try {
+			// UUID.fromString은 축약된 형식도 허용하므로 표준 문자열 표현과 일치하는지 확인한다.
+			return UUID.fromString(sessionId).toString().equals(sessionId);
+		} catch (IllegalArgumentException exception) {
+			return false;
+		}
 	}
 }

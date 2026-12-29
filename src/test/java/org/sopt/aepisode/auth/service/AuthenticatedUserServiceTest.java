@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,7 +86,7 @@ class AuthenticatedUserServiceTest {
 		Instant now = Instant.now();
 		Jwt.Builder builder = Jwt.withTokenValue("test-token")
 				.header("alg", "HS256")
-				.claim("sid", "test-session")
+				.claim("sid", UUID.randomUUID().toString())
 				.issuedAt(now)
 				.expiresAt(now.plusSeconds(60));
 		if (subject != null) {
