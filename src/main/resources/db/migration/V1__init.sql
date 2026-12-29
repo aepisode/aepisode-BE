@@ -95,7 +95,12 @@ CREATE TABLE script (
     CONSTRAINT uk_script_guardian_request_key UNIQUE (guardian_id, request_key),
     -- story의 복합 FK가 참조한다.
     CONSTRAINT uk_script_guardian_id UNIQUE (guardian_id, id),
-    CONSTRAINT fk_script_guardian FOREIGN KEY (guardian_id) REFERENCES guardian (id)
+    CONSTRAINT fk_script_guardian FOREIGN KEY (guardian_id) REFERENCES guardian (id),
+    CONSTRAINT ck_script_completed_at CHECK (completed_at >= created_at),
+    -- 완성된 대본만 고칠 수 있다.
+    CONSTRAINT ck_script_last_edited_at CHECK (
+        last_edited_at IS NULL OR (completed_at IS NOT NULL AND last_edited_at >= completed_at)
+    )
 );
 
 -- 한 사람이 대본을 동시에 1개만 만들 수 있다. 이유는 아래 uq_active_story와 같다.

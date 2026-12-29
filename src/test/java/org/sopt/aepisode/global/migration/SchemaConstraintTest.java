@@ -77,6 +77,28 @@ class SchemaConstraintTest {
 	}
 
 	@Test
+	void 대본을_완성한_뒤_고친_시각은_저장할_수_있다() {
+		long scriptId = insertScript(insertGuardian("a"), "key", "READY");
+
+		assertThatCode(() -> updateScriptTimes(scriptId, 1, 2)).doesNotThrowAnyException();
+	}
+
+	@Test
+	void 대본_완성_시각이_생성보다_빠르면_저장할_수_없다() {
+		long scriptId = insertScript(insertGuardian("a"), "key", "READY");
+
+		assertViolates("ck_script_completed_at", () -> updateScriptTimes(scriptId, -1, null));
+	}
+
+	@ParameterizedTest
+	@CsvSource({"2,1", ",1"})
+	void 대본을_완성하기_전에_고친_시각은_저장할_수_없다(Integer completedAfter, Integer editedAfter) {
+		long scriptId = insertScript(insertGuardian("a"), "key", "READY");
+
+		assertViolates("ck_script_last_edited_at", () -> updateScriptTimes(scriptId, completedAfter, editedAfter));
+	}
+
+	@Test
 	void 대본을_지우면_동화의_대본_연결만_비워지고_주인은_남는다() {
 		long guardianId = insertGuardian("a");
 		long scriptId = insertScript(guardianId, "key", "READY");
@@ -183,6 +205,13 @@ class SchemaConstraintTest {
 		return insert("""
 			INSERT INTO script (guardian_id, request_key, concern, status, is_edited, rewrite_used, created_at, updated_at)
 			VALUES (?, ?, '테스트 고민', ?, FALSE, FALSE, now(), now()) RETURNING id""", guardianId, requestKey, status);
+	}
+
+	private void updateScriptTimes(long scriptId, Integer completedAfterMinutes, Integer editedAfterMinutes) {
+		jdbc.update("""
+			UPDATE script SET completed_at = created_at + make_interval(mins => ?),
+				last_edited_at = created_at + make_interval(mins => ?) WHERE id = ?""",
+			completedAfterMinutes, editedAfterMinutes, scriptId);
 	}
 
 	private long insertStory(long ownerId, Long scriptId, String status) {
