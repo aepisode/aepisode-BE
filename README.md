@@ -12,7 +12,6 @@
 | 프레임워크 | Spring Boot 4.1.0 |
 | ORM | Spring Data JPA |
 | DB | PostgreSQL 18 |
-| 인메모리 데이터 저장소 | Redis 8 |
 | DB 마이그레이션 | Flyway |
 | AI 연동 | Spring AI 2.0.4 |
 | 비동기 처리 | AWS SQS |
@@ -119,8 +118,8 @@ Git Flow를 사용합니다. 작업 브랜치는 `develop`에서 생성하고, P
 
 ## ⚙️ 초기 설정 안내
 
-- 로컬 실행 시 Docker가 켜져 있어야 합니다. `compose.yaml`의 PostgreSQL과 Redis가 자동으로 실행·연결됩니다.
+- 로컬 실행 시 Docker가 켜져 있어야 합니다. `compose.yaml`의 PostgreSQL이 자동으로 실행·연결됩니다.
 - 로컬 실행 전 JWT 서명에 사용할 `JWT_SECRET` 환경 변수를 설정합니다. `openssl rand -base64 32"` 명령어로 생성할 수 있습니다.
-- 테스트 실행 전 `docker compose up -d`로 PostgreSQL과 Redis를 띄웁니다.
+- 테스트 실행 전 `docker compose up -d`로 PostgreSQL을 띄웁니다.
 - DB 스키마 변경은 `src/main/resources/db/migration`에 Flyway SQL(`V1__설명.sql`)로 추가합니다.
 - 비밀번호, API 키 등 민감한 정보는 저장소에 커밋하지 않습니다.
