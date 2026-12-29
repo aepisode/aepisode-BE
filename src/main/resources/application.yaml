@@ -22,6 +22,9 @@ jwt:
   audience: aepisode-api
   access-token-expiration-seconds: 1800
 
+auth:
+  refresh-token-expiration-seconds: 2592000
+
 management:
   endpoints:
     web:
