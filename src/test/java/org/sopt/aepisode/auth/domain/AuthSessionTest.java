@@ -55,6 +55,47 @@ class AuthSessionTest {
 		assertThat(session.getRevokeReason()).isEqualTo("LOGOUT");
 	}
 
+	@Test
+	void 활성_세션의_만료_시각을_갱신하면_기존_만료_시각이_지나도_활성_상태를_유지한다() {
+		AuthSession session = new AuthSession(1L, EXPIRES_AT);
+		Instant newExpiresAt = EXPIRES_AT.plusSeconds(3600);
+
+		session.renewExpiration(NOW, newExpiresAt);
+
+		assertThat(session.getExpiresAt()).isEqualTo(newExpiresAt);
+		assertThat(session.isActive(EXPIRES_AT)).isTrue();
+		assertThat(session.isExpired(newExpiresAt)).isTrue();
+	}
+
+	@Test
+	void 만료된_세션은_만료_시각을_갱신할_수_없다() {
+		AuthSession session = new AuthSession(1L, EXPIRES_AT);
+
+		assertThatThrownBy(() -> session.renewExpiration(EXPIRES_AT, EXPIRES_AT.plusSeconds(3600)))
+				.isInstanceOf(IllegalStateException.class);
+		assertThat(session.getExpiresAt()).isEqualTo(EXPIRES_AT);
+	}
+
+	@Test
+	void 폐기된_세션은_만료_시각을_갱신할_수_없다() {
+		AuthSession session = new AuthSession(1L, EXPIRES_AT);
+		session.revoke(NOW, "LOGOUT");
+
+		assertThatThrownBy(() -> session.renewExpiration(NOW, EXPIRES_AT.plusSeconds(3600)))
+				.isInstanceOf(IllegalStateException.class);
+		assertThat(session.getExpiresAt()).isEqualTo(EXPIRES_AT);
+	}
+
+	@ParameterizedTest
+	@ValueSource(longs = {0, -1})
+	void 새로운_만료_시각이_현재_시각_이후가_아니면_갱신할_수_없다(long seconds) {
+		AuthSession session = new AuthSession(1L, EXPIRES_AT);
+
+		assertThatThrownBy(() -> session.renewExpiration(NOW, NOW.plusSeconds(seconds)))
+				.isInstanceOf(IllegalArgumentException.class);
+		assertThat(session.getExpiresAt()).isEqualTo(EXPIRES_AT);
+	}
+
 	@ParameterizedTest
 	@NullAndEmptySource
 	@ValueSource(strings = {" "})

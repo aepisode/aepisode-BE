@@ -52,6 +52,19 @@ public class AuthSession extends BaseTimeEntity {
 		return !isRevoked() && !isExpired(now);
 	}
 
+	public void renewExpiration(Instant now, Instant newExpiresAt) {
+		Objects.requireNonNull(now);
+		Objects.requireNonNull(newExpiresAt);
+		if (!isActive(now)) {
+			throw new IllegalStateException("유효하지 않은 세션은 만료 시각을 갱신할 수 없습니다.");
+		}
+		if (!newExpiresAt.isAfter(now)) {
+			throw new IllegalArgumentException("새로운 세션 만료 시각은 현재 시각보다 늦어야 합니다.");
+		}
+
+		this.expiresAt = newExpiresAt;
+	}
+
 	public void revoke(Instant revokedAt, String revokeReason) {
 		if (isRevoked()) {
 			return;
