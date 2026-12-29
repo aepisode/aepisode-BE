@@ -82,7 +82,7 @@ org.sopt.aepisode
 | Target | Convention | Example |
 | --- | --- | --- |
 | Class | PascalCase | UserRepository |
-| Method | camelCase | getUserInfo() |
+| Method (테스트 메서드 제외) | camelCase | getUserInfo() |
 | Variable | camelCase | userName |
 | Constant | UPPER_SNAKE_CASE | MAX_RETRY_COUNT |
 | Package | lowercase | org.sopt.aepisode |
@@ -92,8 +92,9 @@ org.sopt.aepisode
 - 기존 프로젝트의 코드 스타일과 포맷을 유지한다.
 - 클래스, 메서드, 변수의 이름은 역할과 의도를 명확하게 표현한다.
 - 클래스와 메서드는 명확한 책임을 갖도록 작성한다.
-- 불필요한 축약어, 매직 넘버, 중복 코드 및 불필요한 주석을 지양한다.
-- 주석이 필요한 경우 구현 의도와 설계 이유를 중심으로 작성한다.
+- 불필요한 축약어, 매직 넘버, 중복 코드를 지양한다.
+- 코드만 읽어도 알 수 있는 동작은 주석으로 반복하지 않는다.
+- 비즈니스 규칙, 트랜잭션, 재시도, 동시성 처리처럼 구현 이유나 실행 순서가 중요한 부분은 해당 방식을 선택한 이유와 순서를 바꾸면 생기는 문제를 주석으로 자세히 설명한다.
 
 ### Resources
 
