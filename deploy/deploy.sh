@@ -113,14 +113,25 @@ wait_healthy() {
 # 파일은 같은 자리에 덮어써서(inode 유지) 컨테이너가 새 내용을 보게 한다
 # 검사에 실패하면 이전 설정으로 되돌리고, 앱은 건드리지 않고 실패로 끝낸다
 INCOMING="${INCOMING:-.incoming/nginx}"
-NGINX_FILES=("nginx/nginx.conf" "nginx/conf.d/default.conf" "nginx/conf.d/app.inc" "nginx/https.conf")
+NGINX_FILES=(
+  "nginx/nginx.conf" "nginx/conf.d/default.conf"
+  "nginx/conf.d/proxy.inc" "nginx/conf.d/acme.inc" "nginx/conf.d/app.inc" "nginx/conf.d/api.inc" "nginx/conf.d/dev-api.inc"
+  "nginx/https.conf" "nginx/https-domain.conf" "nginx/https-domain-redirect.inc"
+)
 BACKUP_DIR=".nginx-backup"
 
 install_nginx_config() {
   rm -rf "$BACKUP_DIR"
   [[ -d "$INCOMING" ]] || return 0
-  mkdir -p "$BACKUP_DIR"
   local f
+  # 올라온 파일이 하나라도 없으면 아무것도 바꾸지 않고 멈춘다 (덮어쓰다 중간에 멈추면 빈 설정 파일이 남는다)
+  for f in "${NGINX_FILES[@]}"; do
+    if [[ ! -f "$INCOMING/$(basename "$f")" ]]; then
+      echo "새 nginx 설정 파일이 없습니다: $(basename "$f"). remote-deploy.sh의 업로드 목록을 확인하세요. 서버 상태는 바뀌지 않았습니다." >&2
+      exit 1
+    fi
+  done
+  mkdir -p "$BACKUP_DIR"
   for f in "${NGINX_FILES[@]}"; do
     if [[ -f "$f" ]]; then
       mkdir -p "$BACKUP_DIR/$(dirname "$f")"
