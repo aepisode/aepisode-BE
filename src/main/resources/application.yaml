@@ -15,6 +15,9 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  ai:
+    retry:
+      max-attempts: 1
 
 management:
   endpoints:
