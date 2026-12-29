@@ -19,4 +19,6 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
 	boolean existsBySessionIdAndRotationRequestId(UUID sessionId, UUID rotationRequestId);
 
 	List<RefreshToken> findAllBySessionIdAndStatus(UUID sessionId, RefreshTokenStatus status);
+
+	List<RefreshToken> findAllBySessionIdInAndStatus(List<UUID> sessionIds, RefreshTokenStatus status);
 }

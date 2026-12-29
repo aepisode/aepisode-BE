@@ -2,6 +2,7 @@ package org.sopt.aepisode.auth.service;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.auth.domain.AuthSession;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthSessionService {
 
 	private static final String LOGOUT_REASON = "LOGOUT";
+	private static final String ALL_SESSIONS_REVOKED_REASON = "ALL_SESSIONS_REVOKED";
 
 	private final AuthSessionRepository authSessionRepository;
 	private final RefreshTokenRepository refreshTokenRepository;
@@ -55,7 +57,7 @@ public class AuthSessionService {
 	@Transactional
 	public void logout(Long guardianId, UUID sessionId, String refreshToken) {
 		String tokenHash = refreshTokenService.hashRefreshToken(refreshToken);
-		AuthSession session = authSessionRepository.findByIdForUpdate(sessionId)
+		AuthSession session = authSessionRepository.findForUpdateById(sessionId)
 				.filter(candidate -> candidate.getGuardianId().equals(guardianId))
 				.orElseThrow(() -> new BusinessException(AuthErrorCode.AUTHENTICATION_REQUIRED));
 		refreshTokenRepository.findSessionIdByTokenHash(tokenHash)
@@ -65,5 +67,26 @@ public class AuthSessionService {
 		session.revoke(Instant.now(), LOGOUT_REASON);
 		refreshTokenRepository.findAllBySessionIdAndStatus(sessionId, RefreshTokenStatus.ACTIVE)
 				.forEach(RefreshToken::revoke);
+	}
+
+	@Transactional
+	public void revokeAllSessions(Long guardianId) {
+		if (guardianId == null) {
+			throw new IllegalArgumentException("보호자 식별자가 필요합니다.");
+		}
+
+		List<AuthSession> sessions = authSessionRepository
+				.findAllForUpdateByGuardianIdAndRevokedAtIsNullOrderByIdAsc(guardianId);
+		if (sessions.isEmpty()) {
+			return;
+		}
+
+		List<UUID> sessionIds = sessions.stream().map(AuthSession::getId).toList();
+		List<RefreshToken> activeTokens = refreshTokenRepository
+				.findAllBySessionIdInAndStatus(sessionIds, RefreshTokenStatus.ACTIVE);
+		Instant now = Instant.now();
+
+		sessions.forEach(session -> session.revoke(now, ALL_SESSIONS_REVOKED_REASON));
+		activeTokens.forEach(RefreshToken::revoke);
 	}
 }

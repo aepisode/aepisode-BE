@@ -8,6 +8,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.persistence.EntityManager;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -123,6 +125,54 @@ class AuthSessionServiceIntegrationTest {
 	}
 
 	@Test
+	void 전체_세션_무효화는_대상_보호자의_세션만_폐기하고_기존_폐기_이력을_유지한다() {
+		Long guardianId = insertGuardian();
+		Long otherGuardianId = insertGuardian();
+		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class))).thenReturn("test-access-token");
+		TokenPair first = authSessionService.createSession(guardianId);
+		TokenPair second = authSessionService.createSession(guardianId);
+		TokenPair previouslyLoggedOut = authSessionService.createSession(guardianId);
+		TokenPair other = authSessionService.createSession(otherGuardianId);
+		UUID firstSessionId = findToken(first.refreshToken()).getSessionId();
+		UUID secondSessionId = findToken(second.refreshToken()).getSessionId();
+		UUID previousSessionId = findToken(previouslyLoggedOut.refreshToken()).getSessionId();
+		UUID otherSessionId = findToken(other.refreshToken()).getSessionId();
+		entityManager.clear();
+		authSessionService.logout(guardianId, previousSessionId, previouslyLoggedOut.refreshToken());
+		entityManager.flush();
+		entityManager.clear();
+		Instant previousRevokedAt = authSessionRepository.findById(previousSessionId).orElseThrow().getRevokedAt();
+		entityManager.clear();
+
+		authSessionService.revokeAllSessions(guardianId);
+		entityManager.flush();
+		entityManager.clear();
+		Instant firstRevokedAt = authSessionRepository.findById(firstSessionId).orElseThrow().getRevokedAt();
+		entityManager.clear();
+
+		authSessionService.revokeAllSessions(guardianId);
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(authSessionService.isActiveSession(firstSessionId, guardianId)).isFalse();
+		assertThat(authSessionService.isActiveSession(secondSessionId, guardianId)).isFalse();
+		assertThat(authSessionService.isActiveSession(otherSessionId, otherGuardianId)).isTrue();
+		assertThat(authSessionRepository.findAllByGuardianIdAndRevokedAtIsNull(guardianId)).isEmpty();
+		assertThat(authSessionRepository.findById(firstSessionId).orElseThrow().getRevokedAt()).isEqualTo(firstRevokedAt);
+		assertThat(authSessionRepository.findById(secondSessionId).orElseThrow().getRevokedAt()).isEqualTo(firstRevokedAt);
+		assertThat(authSessionRepository.findById(firstSessionId).orElseThrow().getRevokeReason())
+				.isEqualTo("ALL_SESSIONS_REVOKED");
+		AuthSession previousSession = authSessionRepository.findById(previousSessionId).orElseThrow();
+		assertThat(previousSession.getRevokedAt()).isEqualTo(previousRevokedAt);
+		assertThat(previousSession.getRevokeReason()).isEqualTo("LOGOUT");
+		assertThat(refreshTokenRepository.findAllBySessionIdInAndStatus(
+				List.of(firstSessionId, secondSessionId, previousSessionId), RefreshTokenStatus.ACTIVE)).isEmpty();
+		assertThat(findToken(first.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+		assertThat(findToken(second.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+		assertThat(findToken(other.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.ACTIVE);
+	}
+
+	@Test
 	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	void Access_Token_발급에_실패하면_세션과_Refresh_Token은_함께_롤백된다() {
 		UUID sessionId = new TransactionTemplate(transactionManager).execute(status -> {
@@ -152,5 +202,9 @@ class AuthSessionServiceIntegrationTest {
 				INSERT INTO guardian (provider, subject, status, created_at, updated_at)
 				VALUES ('GOOGLE', ?, 'ACTIVE', now(), now()) RETURNING id
 				""", Long.class, UUID.randomUUID().toString());
+	}
+
+	private RefreshToken findToken(String refreshToken) {
+		return refreshTokenRepository.findByTokenHash(refreshTokenService.hashRefreshToken(refreshToken)).orElseThrow();
 	}
 }

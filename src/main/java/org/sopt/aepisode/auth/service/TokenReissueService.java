@@ -57,7 +57,7 @@ public class TokenReissueService {
 		UUID sessionId = refreshTokenRepository.findSessionIdByTokenHash(tokenHash)
 				.orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
 		// 재발급과 세션 폐기는 동일한 세션 행을 먼저 잠가야 폐기와 토큰 교체가 엇갈리지 않는다.
-		AuthSession session = authSessionRepository.findByIdForUpdate(sessionId)
+		AuthSession session = authSessionRepository.findForUpdateById(sessionId)
 				.orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
 		RefreshToken currentToken = refreshTokenRepository.findByTokenHash(tokenHash)
 				.orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));

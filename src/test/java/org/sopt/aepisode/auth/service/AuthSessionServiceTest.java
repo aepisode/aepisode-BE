@@ -28,6 +28,7 @@ import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.global.exception.BusinessException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -138,7 +139,7 @@ class AuthSessionServiceTest {
 		authSessionService.logout(GUARDIAN_ID, SESSION_ID, refreshToken);
 
 		InOrder order = inOrder(authSessionRepository, refreshTokenRepository);
-		order.verify(authSessionRepository).findByIdForUpdate(SESSION_ID);
+		order.verify(authSessionRepository).findForUpdateById(SESSION_ID);
 		order.verify(refreshTokenRepository).findSessionIdByTokenHash(tokenHash);
 		order.verify(refreshTokenRepository).findAllBySessionIdAndStatus(SESSION_ID, RefreshTokenStatus.ACTIVE);
 		assertThat(session.isActive(Instant.now())).isFalse();
@@ -161,7 +162,7 @@ class AuthSessionServiceTest {
 
 		assertThat(session.isRevoked()).isFalse();
 		InOrder order = inOrder(authSessionRepository, refreshTokenRepository);
-		order.verify(authSessionRepository).findByIdForUpdate(SESSION_ID);
+		order.verify(authSessionRepository).findForUpdateById(SESSION_ID);
 		order.verify(refreshTokenRepository).findSessionIdByTokenHash(tokenHash);
 		verifyNoMoreInteractions(authSessionRepository, refreshTokenRepository);
 	}
@@ -219,10 +220,75 @@ class AuthSessionServiceTest {
 		assertThat(session.getRevokeReason()).isEqualTo("REUSE_DETECTED");
 	}
 
+	@Test
+	void 전체_세션을_무효화하면_모든_미폐기_세션과_활성_RT를_폐기한다() {
+		Instant now = Instant.now();
+		UUID expiredSessionId = UUID.randomUUID();
+		AuthSession activeSession = new AuthSession(GUARDIAN_ID, now.plusSeconds(3600));
+		AuthSession expiredSession = new AuthSession(GUARDIAN_ID, now.minusSeconds(1));
+		ReflectionTestUtils.setField(activeSession, "id", SESSION_ID);
+		ReflectionTestUtils.setField(expiredSession, "id", expiredSessionId);
+		RefreshToken activeToken = new RefreshToken(SESSION_ID, "active-hash", now, now.plusSeconds(3600));
+		RefreshToken expiredToken = new RefreshToken(expiredSessionId, "expired-hash",
+				now.minusSeconds(3600), now.minusSeconds(1));
+		List<UUID> sessionIds = List.of(SESSION_ID, expiredSessionId);
+		when(authSessionRepository.findAllForUpdateByGuardianIdAndRevokedAtIsNullOrderByIdAsc(GUARDIAN_ID))
+				.thenReturn(List.of(activeSession, expiredSession));
+		when(refreshTokenRepository.findAllBySessionIdInAndStatus(sessionIds, RefreshTokenStatus.ACTIVE))
+				.thenReturn(List.of(activeToken, expiredToken));
+
+		authSessionService.revokeAllSessions(GUARDIAN_ID);
+
+		InOrder order = inOrder(authSessionRepository, refreshTokenRepository);
+		order.verify(authSessionRepository).findAllForUpdateByGuardianIdAndRevokedAtIsNullOrderByIdAsc(GUARDIAN_ID);
+		order.verify(refreshTokenRepository).findAllBySessionIdInAndStatus(sessionIds, RefreshTokenStatus.ACTIVE);
+		assertThat(activeSession.isRevoked()).isTrue();
+		assertThat(expiredSession.isRevoked()).isTrue();
+		assertThat(activeSession.getRevokedAt()).isEqualTo(expiredSession.getRevokedAt());
+		assertThat(activeSession.getRevokeReason()).isEqualTo("ALL_SESSIONS_REVOKED");
+		assertThat(expiredSession.getRevokeReason()).isEqualTo("ALL_SESSIONS_REVOKED");
+		assertThat(activeToken.getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+		assertThat(expiredToken.getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+		verifyNoInteractions(accessTokenService);
+	}
+
+	@Test
+	void 폐기할_세션이_없으면_RT를_조회하지_않는다() {
+		when(authSessionRepository.findAllForUpdateByGuardianIdAndRevokedAtIsNullOrderByIdAsc(GUARDIAN_ID))
+				.thenReturn(List.of());
+
+		authSessionService.revokeAllSessions(GUARDIAN_ID);
+
+		verifyNoInteractions(refreshTokenRepository, accessTokenService);
+	}
+
+	@Test
+	void 보호자_식별자가_없으면_전체_세션을_무효화할_수_없다() {
+		assertThatThrownBy(() -> authSessionService.revokeAllSessions(null))
+				.isInstanceOf(IllegalArgumentException.class);
+		verifyNoInteractions(authSessionRepository, refreshTokenRepository, accessTokenService);
+	}
+
+	@Test
+	void 전체_세션_무효화_중_RT_조회에_실패하면_세션을_폐기하지_않는다() {
+		AuthSession session = new AuthSession(GUARDIAN_ID, Instant.now().plusSeconds(3600));
+		ReflectionTestUtils.setField(session, "id", SESSION_ID);
+		when(authSessionRepository.findAllForUpdateByGuardianIdAndRevokedAtIsNullOrderByIdAsc(GUARDIAN_ID))
+				.thenReturn(List.of(session));
+		when(refreshTokenRepository.findAllBySessionIdInAndStatus(List.of(SESSION_ID), RefreshTokenStatus.ACTIVE))
+				.thenThrow(new DataAccessResourceFailureException("RT 조회 실패"));
+
+		assertThatThrownBy(() -> authSessionService.revokeAllSessions(GUARDIAN_ID))
+				.isInstanceOf(DataAccessResourceFailureException.class);
+
+		assertThat(session.isRevoked()).isFalse();
+		verifyNoInteractions(accessTokenService);
+	}
+
 	private AuthSession stubLogoutSession(Long guardianId) {
 		AuthSession session = new AuthSession(guardianId, Instant.now().plusSeconds(3600));
 		ReflectionTestUtils.setField(session, "id", SESSION_ID);
-		when(authSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
+		when(authSessionRepository.findForUpdateById(SESSION_ID)).thenReturn(Optional.of(session));
 		return session;
 	}
 

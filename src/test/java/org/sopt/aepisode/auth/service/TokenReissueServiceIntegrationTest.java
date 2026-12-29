@@ -17,6 +17,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
@@ -257,9 +259,10 @@ class TokenReissueServiceIntegrationTest {
 		}
 	}
 
-	@Test
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
 	@Transactional(propagation = Propagation.NOT_SUPPORTED)
-	void 재발급_중_기존_RT로_로그아웃하면_새로_발급된_RT까지_폐기한다() throws Exception {
+	void 재발급_중_세션을_무효화하면_새로_발급된_RT까지_폐기한다(boolean allSessions) throws Exception {
 		Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> createFixture());
 		CountDownLatch signingStarted = new CountDownLatch(1);
 		CountDownLatch releaseSigning = new CountDownLatch(1);
@@ -278,7 +281,7 @@ class TokenReissueServiceIntegrationTest {
 			assertThat(signingStarted.await(10, TimeUnit.SECONDS)).isTrue();
 			Future<?> logout = executor.submit(() -> {
 				logoutStarted.countDown();
-				authSessionService.logout(fixture.guardianId(), fixture.sessionId(), fixture.refreshToken());
+				revokeSessions(fixture, allSessions);
 			});
 			assertThat(logoutStarted.await(10, TimeUnit.SECONDS)).isTrue();
 			assertThatThrownBy(() -> logout.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
@@ -292,7 +295,7 @@ class TokenReissueServiceIntegrationTest {
 			assertThat(previous.getReuseDetectedAt()).isNull();
 			assertThat(findToken(tokens.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
 			assertThat(authSessionRepository.findById(fixture.sessionId()).orElseThrow().getRevokeReason())
-					.isEqualTo("LOGOUT");
+					.isEqualTo(allSessions ? "ALL_SESSIONS_REVOKED" : "LOGOUT");
 			assertThat(authSessionService.isActiveSession(fixture.sessionId(), fixture.guardianId())).isFalse();
 			assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(fixture.sessionId(), RefreshTokenStatus.ACTIVE))
 					.isEmpty();
@@ -333,9 +336,10 @@ class TokenReissueServiceIntegrationTest {
 		assertThat(findToken(fixture.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.USED);
 	}
 
-	@Test
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
 	@Transactional(propagation = Propagation.NOT_SUPPORTED)
-	void 로그아웃_중_재발급을_요청하면_새_토큰을_발급하지_않는다() throws Exception {
+	void 세션_무효화_중_재발급을_요청하면_새_토큰을_발급하지_않는다(boolean allSessions) throws Exception {
 		Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> createFixture());
 		CountDownLatch logoutProcessed = new CountDownLatch(1);
 		CountDownLatch releaseLogout = new CountDownLatch(1);
@@ -343,7 +347,7 @@ class TokenReissueServiceIntegrationTest {
 		ExecutorService executor = Executors.newFixedThreadPool(2);
 		try {
 			Future<?> logout = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-				authSessionService.logout(fixture.guardianId(), fixture.sessionId(), fixture.refreshToken());
+				revokeSessions(fixture, allSessions);
 				logoutProcessed.countDown();
 				try {
 					if (!releaseLogout.await(10, TimeUnit.SECONDS)) {
@@ -381,6 +385,35 @@ class TokenReissueServiceIntegrationTest {
 			} finally {
 				deleteFixture(fixture);
 			}
+		}
+	}
+
+	private void revokeSessions(Fixture fixture, boolean allSessions) {
+		if (allSessions) {
+			authSessionService.revokeAllSessions(fixture.guardianId());
+		} else {
+			authSessionService.logout(fixture.guardianId(), fixture.sessionId(), fixture.refreshToken());
+		}
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void 전체_세션_무효화_후_상위_트랜잭션이_롤백되면_세션과_RT도_복구된다() {
+		Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> createFixture());
+		try {
+			new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+				authSessionService.revokeAllSessions(fixture.guardianId());
+				entityManager.flush();
+				entityManager.clear();
+				assertThat(authSessionService.isActiveSession(fixture.sessionId(), fixture.guardianId())).isFalse();
+				assertThat(findToken(fixture.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+				status.setRollbackOnly();
+			});
+
+			assertThat(authSessionService.isActiveSession(fixture.sessionId(), fixture.guardianId())).isTrue();
+			assertThat(findToken(fixture.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.ACTIVE);
+		} finally {
+			deleteFixture(fixture);
 		}
 	}
 

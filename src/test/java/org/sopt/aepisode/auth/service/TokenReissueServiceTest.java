@@ -84,7 +84,7 @@ class TokenReissueServiceTest {
 		ArgumentCaptor<RefreshToken> replacementCaptor = ArgumentCaptor.forClass(RefreshToken.class);
 		InOrder order = inOrder(refreshTokenRepository, authSessionRepository, accessTokenService);
 		order.verify(refreshTokenRepository).findSessionIdByTokenHash(tokenHash);
-		order.verify(authSessionRepository).findByIdForUpdate(SESSION_ID);
+		order.verify(authSessionRepository).findForUpdateById(SESSION_ID);
 		order.verify(refreshTokenRepository).findByTokenHash(tokenHash);
 		order.verify(refreshTokenRepository).existsBySessionIdAndRotationRequestId(SESSION_ID, REQUEST_ID);
 		order.verify(refreshTokenRepository).flush();
@@ -314,7 +314,7 @@ class TokenReissueServiceTest {
 
 	private void stubLockedSession(AuthSession session, RefreshToken currentToken) {
 		when(refreshTokenRepository.findSessionIdByTokenHash(tokenHash)).thenReturn(Optional.of(SESSION_ID));
-		when(authSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
+		when(authSessionRepository.findForUpdateById(SESSION_ID)).thenReturn(Optional.of(session));
 		when(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(currentToken));
 	}
 
