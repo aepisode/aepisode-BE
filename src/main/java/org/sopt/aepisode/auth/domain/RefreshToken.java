@@ -65,6 +65,12 @@ public class RefreshToken {
 		return status == RefreshTokenStatus.ACTIVE && !now.isBefore(issuedAt) && !isExpired(now);
 	}
 
+	public boolean matchesRotationRetry(UUID requestId, Instant now, long retryWindowSeconds) {
+		return status == RefreshTokenStatus.USED && requestId != null && requestId.equals(rotationRequestId)
+				&& usedAt != null && replacedById != null
+				&& !now.isBefore(usedAt) && !now.isAfter(usedAt.plusSeconds(retryWindowSeconds));
+	}
+
 	public void markUsed(Instant usedAt, UUID rotationRequestId) {
 		Objects.requireNonNull(usedAt);
 		Objects.requireNonNull(rotationRequestId);

@@ -24,6 +24,7 @@ jwt:
 
 auth:
   refresh-token-expiration-seconds: 2592000
+  refresh-token-retry-window-seconds: 30
 
 management:
   endpoints:

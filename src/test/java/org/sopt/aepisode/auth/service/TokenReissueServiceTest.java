@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +27,7 @@ import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
+import org.sopt.aepisode.auth.exception.RefreshTokenReuseException;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.global.exception.BusinessException;
@@ -38,6 +40,7 @@ class TokenReissueServiceTest {
 	private static final UUID SESSION_ID = UUID.randomUUID();
 	private static final UUID TOKEN_ID = UUID.randomUUID();
 	private static final UUID REPLACEMENT_ID = UUID.randomUUID();
+	private static final UUID SUCCESSOR_ID = UUID.randomUUID();
 	private static final UUID REQUEST_ID = UUID.randomUUID();
 	private static final long EXPIRATION_SECONDS = 2592000;
 	private static final String ACCESS_TOKEN = "test-access-token";
@@ -59,7 +62,7 @@ class TokenReissueServiceTest {
 	@BeforeEach
 	void setUp() {
 		tokenReissueService = new TokenReissueService(
-				authSessionRepository, refreshTokenRepository, accessTokenService, refreshTokenService
+				authSessionRepository, refreshTokenRepository, accessTokenService, refreshTokenService, 30
 		);
 	}
 
@@ -129,27 +132,108 @@ class TokenReissueServiceTest {
 	}
 
 	@Test
-	void 잠금을_획득한_뒤_조회한_Refresh_Token이_이미_사용되었다면_재발급할_수_없다() {
+	void 사용된_Refresh_Token을_다른_requestId로_제출하면_세션과_활성_토큰을_폐기한다() {
 		Instant expiresAt = Instant.now().plusSeconds(3600);
 		RefreshToken currentToken = createToken(expiresAt);
 		UUID previousRequestId = UUID.randomUUID();
 		currentToken.markUsed(Instant.now(), previousRequestId);
 		AuthSession session = new AuthSession(GUARDIAN_ID, expiresAt);
 		stubLockedSession(session, currentToken);
+		RefreshToken activeToken = createSuccessor(Instant.now().minusSeconds(5), expiresAt);
+		currentToken.linkReplacement(SUCCESSOR_ID);
+		stubActiveToken(activeToken);
 
-		assertInvalidRefreshToken();
+		assertReuseDetected(session, currentToken, activeToken);
 		assertThat(currentToken.getRotationRequestId()).isEqualTo(previousRequestId);
 		assertThat(session.getExpiresAt()).isEqualTo(expiresAt);
 	}
 
 	@Test
-	void 폐기된_Refresh_Token으로는_재발급할_수_없다() {
+	void 폐기된_Refresh_Token을_제출하면_세션과_활성_토큰을_폐기한다() {
 		Instant expiresAt = Instant.now().plusSeconds(3600);
 		RefreshToken currentToken = createToken(expiresAt);
 		currentToken.revoke();
-		stubLockedSession(new AuthSession(GUARDIAN_ID, expiresAt), currentToken);
+		AuthSession session = new AuthSession(GUARDIAN_ID, expiresAt);
+		stubLockedSession(session, currentToken);
+		RefreshToken activeToken = createSuccessor(Instant.now().minusSeconds(5), expiresAt);
+		stubActiveToken(activeToken);
 
-		assertInvalidRefreshToken();
+		assertReuseDetected(session, currentToken, activeToken);
+	}
+
+	@Test
+	void 동일한_requestId로_허용_시간_이내에_재시도하면_만료_시각을_유지하며_후속_토큰을_교체한다() {
+		Instant usedAt = Instant.now().minusSeconds(5);
+		Instant expiresAt = usedAt.plusSeconds(EXPIRATION_SECONDS);
+		RefreshToken currentToken = createToken(usedAt.plusSeconds(600));
+		currentToken.markUsed(usedAt, REQUEST_ID);
+		currentToken.linkReplacement(SUCCESSOR_ID);
+		RefreshToken activeToken = createSuccessor(usedAt, expiresAt);
+		AuthSession session = new AuthSession(GUARDIAN_ID, expiresAt);
+		stubLockedSession(session, currentToken);
+		when(refreshTokenRepository.findById(SUCCESSOR_ID)).thenReturn(Optional.of(activeToken));
+		stubReplacement();
+		doAnswer(invocation -> {
+			assertThat(activeToken.getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+			return null;
+		}).when(refreshTokenRepository).flush();
+
+		TokenPair tokens = tokenReissueService.reissue(refreshToken, REQUEST_ID);
+
+		ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
+		InOrder order = inOrder(refreshTokenRepository, accessTokenService);
+		order.verify(refreshTokenRepository).flush();
+		order.verify(refreshTokenRepository).saveAndFlush(captor.capture());
+		order.verify(accessTokenService).issueAccessToken(GUARDIAN_ID, SESSION_ID);
+		RefreshToken replacement = captor.getValue();
+		assertThat(tokens.accessToken()).isEqualTo(ACCESS_TOKEN);
+		assertThat(tokens.refreshToken()).isNotEqualTo(refreshToken);
+		assertThat(replacement.getTokenHash()).isEqualTo(refreshTokenService.hashRefreshToken(tokens.refreshToken()));
+		assertThat(replacement.getStatus()).isEqualTo(RefreshTokenStatus.ACTIVE);
+		assertThat(replacement.getExpiresAt()).isEqualTo(expiresAt);
+		assertThat(currentToken.getUsedAt()).isEqualTo(usedAt);
+		assertThat(currentToken.getRotationRequestId()).isEqualTo(REQUEST_ID);
+		assertThat(currentToken.getReplacedById()).isEqualTo(REPLACEMENT_ID);
+		assertThat(currentToken.getReuseDetectedAt()).isNull();
+		assertThat(session.isRevoked()).isFalse();
+		assertThat(session.getExpiresAt()).isEqualTo(expiresAt);
+	}
+
+	@Test
+	void 동일한_requestId라도_재시도_허용_시간이_지나면_세션을_폐기한다() {
+		Instant usedAt = Instant.now().minusSeconds(45);
+		Instant expiresAt = usedAt.plusSeconds(EXPIRATION_SECONDS);
+		RefreshToken currentToken = createToken(expiresAt);
+		currentToken.markUsed(usedAt, REQUEST_ID);
+		currentToken.linkReplacement(SUCCESSOR_ID);
+		RefreshToken activeToken = createSuccessor(usedAt, expiresAt);
+		AuthSession session = new AuthSession(GUARDIAN_ID, expiresAt);
+		stubLockedSession(session, currentToken);
+		stubActiveToken(activeToken);
+
+		assertReuseDetected(session, currentToken, activeToken);
+		verify(refreshTokenRepository, never()).findById(SUCCESSOR_ID);
+	}
+
+	@Test
+	void 후속_토큰이_이미_사용되었다면_허용_시간_이내라도_세션을_폐기한다() {
+		Instant usedAt = Instant.now().minusSeconds(5);
+		Instant expiresAt = usedAt.plusSeconds(EXPIRATION_SECONDS);
+		RefreshToken currentToken = createToken(expiresAt);
+		currentToken.markUsed(usedAt, REQUEST_ID);
+		currentToken.linkReplacement(SUCCESSOR_ID);
+		RefreshToken successor = createSuccessor(usedAt, expiresAt);
+		successor.markUsed(usedAt.plusSeconds(1), UUID.randomUUID());
+		RefreshToken activeToken = createSuccessor(usedAt.plusSeconds(1), expiresAt);
+		ReflectionTestUtils.setField(activeToken, "id", UUID.randomUUID());
+		successor.linkReplacement(activeToken.getId());
+		AuthSession session = new AuthSession(GUARDIAN_ID, expiresAt);
+		stubLockedSession(session, currentToken);
+		when(refreshTokenRepository.findById(SUCCESSOR_ID)).thenReturn(Optional.of(successor));
+		stubActiveToken(activeToken);
+
+		assertReuseDetected(session, currentToken, activeToken);
+		assertThat(successor.getStatus()).isEqualTo(RefreshTokenStatus.USED);
 	}
 
 	@Test
@@ -191,6 +275,7 @@ class TokenReissueServiceTest {
 
 		assertInvalidRefreshToken();
 		assertThat(currentToken.getStatus()).isEqualTo(RefreshTokenStatus.ACTIVE);
+		assertThat(session.isRevoked()).isFalse();
 		assertThat(session.getExpiresAt()).isEqualTo(expiresAt);
 	}
 
@@ -215,6 +300,18 @@ class TokenReissueServiceTest {
 		return token;
 	}
 
+	private RefreshToken createSuccessor(Instant issuedAt, Instant expiresAt) {
+		String hash = refreshTokenService.hashRefreshToken(refreshTokenService.generateRefreshToken());
+		RefreshToken token = new RefreshToken(SESSION_ID, hash, issuedAt, expiresAt);
+		ReflectionTestUtils.setField(token, "id", SUCCESSOR_ID);
+		return token;
+	}
+
+	private void stubActiveToken(RefreshToken token) {
+		when(refreshTokenRepository.findAllBySessionIdAndStatus(SESSION_ID, RefreshTokenStatus.ACTIVE))
+				.thenReturn(List.of(token));
+	}
+
 	private void stubLockedSession(AuthSession session, RefreshToken currentToken) {
 		when(refreshTokenRepository.findSessionIdByTokenHash(tokenHash)).thenReturn(Optional.of(SESSION_ID));
 		when(authSessionRepository.findByIdForUpdate(SESSION_ID)).thenReturn(Optional.of(session));
@@ -235,6 +332,18 @@ class TokenReissueServiceTest {
 				.isInstanceOfSatisfying(BusinessException.class, exception ->
 						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN));
 		verify(refreshTokenRepository, never()).flush();
+		verify(refreshTokenRepository, never()).saveAndFlush(any(RefreshToken.class));
+		verifyNoInteractions(accessTokenService);
+	}
+
+	private void assertReuseDetected(AuthSession session, RefreshToken presentedToken, RefreshToken activeToken) {
+		assertThatThrownBy(() -> tokenReissueService.reissue(refreshToken, REQUEST_ID))
+				.isInstanceOfSatisfying(RefreshTokenReuseException.class, exception ->
+						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN));
+		assertThat(presentedToken.getReuseDetectedAt()).isNotNull();
+		assertThat(session.getRevokedAt()).isEqualTo(presentedToken.getReuseDetectedAt());
+		assertThat(session.getRevokeReason()).isEqualTo("REUSE_DETECTED");
+		assertThat(activeToken.getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
 		verify(refreshTokenRepository, never()).saveAndFlush(any(RefreshToken.class));
 		verifyNoInteractions(accessTokenService);
 	}

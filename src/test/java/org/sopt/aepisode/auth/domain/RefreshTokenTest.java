@@ -83,6 +83,31 @@ class RefreshTokenTest {
 	}
 
 	@Test
+	void 동일한_요청의_재시도는_최초_사용_시각부터_허용_시간_이내에만_가능하다() {
+		RefreshToken token = createToken();
+		UUID requestId = UUID.randomUUID();
+		token.markUsed(USED_AT, requestId);
+		token.linkReplacement(UUID.randomUUID());
+
+		assertThat(token.matchesRotationRetry(requestId, USED_AT, 30)).isTrue();
+		assertThat(token.matchesRotationRetry(requestId, USED_AT.plusSeconds(30), 30)).isTrue();
+		assertThat(token.matchesRotationRetry(requestId, USED_AT.plusSeconds(30).plusNanos(1), 30)).isFalse();
+		assertThat(token.matchesRotationRetry(requestId, USED_AT.minusNanos(1), 30)).isFalse();
+	}
+
+	@Test
+	void 후속_토큰이_없거나_requestId가_다르면_재시도로_인정하지_않는다() {
+		RefreshToken token = createToken();
+		UUID requestId = UUID.randomUUID();
+		token.markUsed(USED_AT, requestId);
+
+		assertThat(token.matchesRotationRetry(requestId, USED_AT, 30)).isFalse();
+		token.linkReplacement(UUID.randomUUID());
+		assertThat(token.matchesRotationRetry(UUID.randomUUID(), USED_AT, 30)).isFalse();
+		assertThat(token.matchesRotationRetry(null, USED_AT, 30)).isFalse();
+	}
+
+	@Test
 	void 사용하지_않은_Refresh_Token에는_후속_토큰을_연결할_수_없다() {
 		RefreshToken token = createToken();
 

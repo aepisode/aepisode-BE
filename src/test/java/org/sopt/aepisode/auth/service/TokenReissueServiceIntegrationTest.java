@@ -22,10 +22,10 @@ import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
+import org.sopt.aepisode.auth.exception.RefreshTokenReuseException;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.global.config.JpaAuditingConfig;
-import org.sopt.aepisode.global.exception.BusinessException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -101,6 +101,43 @@ class TokenReissueServiceIntegrationTest {
 	}
 
 	@Test
+	void 동일한_재발급_요청을_재시도하면_기존_후속_토큰을_폐기하고_만료_시각을_유지한다() {
+		Fixture fixture = createFixture();
+		UUID requestId = UUID.randomUUID();
+		when(accessTokenService.issueAccessToken(fixture.guardianId(), fixture.sessionId())).thenReturn("test-access-token");
+		entityManager.clear();
+
+		TokenPair first = tokenReissueService.reissue(fixture.refreshToken(), requestId);
+		entityManager.flush();
+		entityManager.clear();
+		Instant usedAt = findToken(fixture.refreshToken()).getUsedAt();
+		Instant expiresAt = findToken(first.refreshToken()).getExpiresAt();
+		entityManager.clear();
+
+		TokenPair recovered = tokenReissueService.reissue(fixture.refreshToken(), requestId);
+		entityManager.flush();
+		entityManager.clear();
+
+		RefreshToken previous = findToken(fixture.refreshToken());
+		RefreshToken firstSuccessor = findToken(first.refreshToken());
+		RefreshToken replacement = findToken(recovered.refreshToken());
+		AuthSession session = authSessionRepository.findById(fixture.sessionId()).orElseThrow();
+		assertThat(previous.getStatus()).isEqualTo(RefreshTokenStatus.USED);
+		assertThat(previous.getUsedAt()).isEqualTo(usedAt);
+		assertThat(previous.getRotationRequestId()).isEqualTo(requestId);
+		assertThat(previous.getReuseDetectedAt()).isNull();
+		assertThat(previous.getReplacedById()).isEqualTo(replacement.getId());
+		assertThat(firstSuccessor.getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+		assertThat(replacement.getStatus()).isEqualTo(RefreshTokenStatus.ACTIVE);
+		assertThat(replacement.getExpiresAt()).isEqualTo(expiresAt);
+		assertThat(session.getExpiresAt()).isEqualTo(expiresAt);
+		assertThat(session.isRevoked()).isFalse();
+		assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(fixture.sessionId(), RefreshTokenStatus.ACTIVE))
+				.extracting(RefreshToken::getId)
+				.containsExactly(replacement.getId());
+	}
+
+	@Test
 	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	void 재발급_도중_Access_Token_발급이_실패하면_기존_토큰과_세션_만료_시각을_유지한다() {
 		Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> createFixture());
@@ -129,7 +166,37 @@ class TokenReissueServiceIntegrationTest {
 
 	@Test
 	@Transactional(propagation = Propagation.NOT_SUPPORTED)
-	void 동일한_Refresh_Token으로_동시_재발급을_요청하면_하나만_성공한다() throws Exception {
+	void 재시도_도중_Access_Token_발급이_실패하면_기존_후속_토큰이_유지된다() {
+		Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> createFixture());
+		try {
+			UUID requestId = UUID.randomUUID();
+			when(accessTokenService.issueAccessToken(fixture.guardianId(), fixture.sessionId()))
+					.thenReturn("test-access-token")
+					.thenThrow(new JwtEncodingException("Access Token 발급 실패"));
+			TokenPair first = tokenReissueService.reissue(fixture.refreshToken(), requestId);
+			Instant expiresAt = findToken(first.refreshToken()).getExpiresAt();
+
+			assertThatThrownBy(() -> tokenReissueService.reissue(fixture.refreshToken(), requestId))
+					.isInstanceOf(JwtEncodingException.class);
+
+			RefreshToken previous = findToken(fixture.refreshToken());
+			RefreshToken firstSuccessor = findToken(first.refreshToken());
+			AuthSession session = authSessionRepository.findById(fixture.sessionId()).orElseThrow();
+			assertThat(previous.getReplacedById()).isEqualTo(firstSuccessor.getId());
+			assertThat(firstSuccessor.getStatus()).isEqualTo(RefreshTokenStatus.ACTIVE);
+			assertThat(session.getExpiresAt()).isEqualTo(expiresAt);
+			assertThat(session.isRevoked()).isFalse();
+			assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(fixture.sessionId(), RefreshTokenStatus.ACTIVE))
+					.extracting(RefreshToken::getId)
+					.containsExactly(firstSuccessor.getId());
+		} finally {
+			deleteFixture(fixture);
+		}
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void 서로_다른_requestId로_동시_재발급하면_재사용을_탐지하고_세션을_폐기한다() throws Exception {
 		Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> createFixture());
 		CountDownLatch firstSigningStarted = new CountDownLatch(1);
 		CountDownLatch releaseFirstSigning = new CountDownLatch(1);
@@ -159,18 +226,21 @@ class TokenReissueServiceIntegrationTest {
 			TokenPair tokens = first.get(10, TimeUnit.SECONDS);
 			assertThatThrownBy(() -> second.get(10, TimeUnit.SECONDS))
 					.isInstanceOfSatisfying(ExecutionException.class, exception ->
-							assertThat(exception.getCause()).isInstanceOfSatisfying(BusinessException.class, businessException ->
-									assertThat(businessException.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN)));
+							assertThat(exception.getCause()).isInstanceOfSatisfying(RefreshTokenReuseException.class,
+									reuseException -> assertThat(reuseException.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN)));
 
 			RefreshToken previous = findToken(fixture.refreshToken());
 			RefreshToken replacement = findToken(tokens.refreshToken());
 			AuthSession session = authSessionRepository.findById(fixture.sessionId()).orElseThrow();
 			assertThat(previous.getStatus()).isEqualTo(RefreshTokenStatus.USED);
 			assertThat(previous.getReplacedById()).isEqualTo(replacement.getId());
+			assertThat(previous.getReuseDetectedAt()).isNotNull();
+			assertThat(replacement.getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
+			assertThat(session.getRevokedAt()).isEqualTo(previous.getReuseDetectedAt());
+			assertThat(session.getRevokeReason()).isEqualTo("REUSE_DETECTED");
 			assertThat(session.getExpiresAt()).isEqualTo(replacement.getExpiresAt());
 			assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(fixture.sessionId(), RefreshTokenStatus.ACTIVE))
-					.extracting(RefreshToken::getId)
-					.containsExactly(replacement.getId());
+					.isEmpty();
 			verify(accessTokenService).issueAccessToken(fixture.guardianId(), fixture.sessionId());
 		} finally {
 			releaseFirstSigning.countDown();
