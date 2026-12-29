@@ -21,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.aepisode.auth.service.AccessTokenService;
 import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestComponent;
@@ -47,7 +48,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(controllers = SecurityConfigTest.ProbeController.class)
-@Import({SecurityConfig.class, JwtConfig.class, AuthenticatedUserService.class, SecurityConfigTest.ProbeController.class})
+@Import({
+		SecurityConfig.class,
+		JwtConfig.class,
+		AccessTokenService.class,
+		AuthenticatedUserService.class,
+		SecurityConfigTest.ProbeController.class
+})
 @ActiveProfiles("test")
 class SecurityConfigTest {
 
@@ -56,6 +63,9 @@ class SecurityConfigTest {
 
 	@Autowired
 	private JwtEncoder jwtEncoder;
+
+	@Autowired
+	private AccessTokenService accessTokenService;
 
 	@DynamicPropertySource
 	static void registerJwtSecret(DynamicPropertyRegistry registry) {
@@ -138,7 +148,7 @@ class SecurityConfigTest {
 
 	@Test
 	void 유효한_Bearer_Access_Token으로_요청하면_인증된_사용자를_조회할_수_있다() throws Exception {
-		String token = encodeToken(validClaims().build());
+		String token = accessTokenService.issueAccessToken(123L, "test-session");
 
 		mockMvc.perform(get("/api/security-principal")
 					.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)

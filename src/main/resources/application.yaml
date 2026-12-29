@@ -20,6 +20,7 @@ jwt:
   secret: ${JWT_SECRET}
   issuer: aepisode
   audience: aepisode-api
+  access-token-expiration-seconds: 1800
 
 management:
   endpoints:
