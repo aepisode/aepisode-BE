@@ -34,7 +34,7 @@ public class AuthController {
 	@PostMapping("/logout")
 	public BaseResponse<Void> logout(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody LogoutRequest request) {
 		if (jwt == null) {
-			throw new BusinessException(AuthErrorCode.AUTHENTICATION_REQUIRED);
+			throw new BusinessException(AuthErrorCode.INVALID_LOGIN);
 		}
 
 		authSessionService.logout(Long.valueOf(jwt.getSubject()), UUID.fromString(jwt.getClaimAsString("sid")),

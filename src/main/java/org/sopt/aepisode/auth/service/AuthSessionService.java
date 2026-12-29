@@ -76,7 +76,7 @@ public class AuthSessionService {
 		String tokenHash = refreshTokenService.hashRefreshToken(refreshToken);
 		AuthSession session = authSessionRepository.findForUpdateById(sessionId)
 				.filter(candidate -> candidate.getGuardianId().equals(guardianId))
-				.orElseThrow(() -> new BusinessException(AuthErrorCode.AUTHENTICATION_REQUIRED));
+				.orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_LOGIN));
 		refreshTokenRepository.findSessionIdByTokenHash(tokenHash)
 				.filter(sessionId::equals)
 				.orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));

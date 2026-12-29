@@ -249,7 +249,7 @@ class AuthSessionServiceTest {
 
 		assertThatThrownBy(() -> authSessionService.logout(GUARDIAN_ID, SESSION_ID, refreshToken))
 				.isInstanceOfSatisfying(BusinessException.class,
-						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.AUTHENTICATION_REQUIRED));
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_LOGIN));
 
 		assertThat(session.isRevoked()).isFalse();
 		verifyNoInteractions(refreshTokenRepository, accessTokenService);

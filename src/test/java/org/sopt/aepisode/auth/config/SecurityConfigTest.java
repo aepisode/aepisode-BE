@@ -404,8 +404,8 @@ class SecurityConfigTest {
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
 				.andExpect(jsonPath("$.success").value(false))
 				.andExpect(jsonPath("$.data").value(nullValue()))
-				.andExpect(jsonPath("$.error.code").value("AUTH_401_000"))
-				.andExpect(jsonPath("$.error.message").value("인증이 필요합니다."))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_008"))
+				.andExpect(jsonPath("$.error.message").value("로그인이 필요합니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
 	}
 
