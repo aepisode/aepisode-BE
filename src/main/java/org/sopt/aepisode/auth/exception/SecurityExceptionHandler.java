@@ -12,6 +12,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import tools.jackson.databind.json.JsonMapper;
@@ -27,6 +29,11 @@ public class SecurityExceptionHandler implements AuthenticationEntryPoint, Acces
 			HttpServletResponse response,
 			AuthenticationException exception
 	) throws IOException {
+		if (exception instanceof OAuth2AuthenticationException oauth2Exception
+				&& OAuth2ErrorCodes.SERVER_ERROR.equals(oauth2Exception.getError().getErrorCode())) {
+			writeFailure(response, CommonErrorCode.INTERNAL_SERVER_ERROR);
+			return;
+		}
 		response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
 		writeFailure(response, AuthErrorCode.INVALID_LOGIN);
 	}

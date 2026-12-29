@@ -39,4 +39,11 @@ public class AuthSessionService {
 		String accessToken = accessTokenService.issueAccessToken(guardianId, sessionId);
 		return new TokenPair(accessToken, refreshToken);
 	}
+
+	@Transactional(readOnly = true)
+	public boolean isActiveSession(UUID sessionId, Long guardianId) {
+		return authSessionRepository.findByIdAndGuardianId(sessionId, guardianId)
+				.map(session -> session.isActive(Instant.now()))
+				.orElse(false);
+	}
 }
