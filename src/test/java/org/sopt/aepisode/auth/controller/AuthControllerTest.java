@@ -208,6 +208,25 @@ class AuthControllerTest {
 		verifyNoInteractions(tokenReissueService, authSessionService);
 	}
 
+	@Test
+	void 로그아웃_요청의_미디어_타입을_지원하지_않으면_415를_반환한다() throws Exception {
+		String accessToken = stubAuthenticatedSession();
+
+		mockMvc.perform(post(LOGOUT_PATH)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+						.contentType(MediaType.TEXT_PLAIN)
+						.content(LOGOUT_BODY))
+				.andExpect(status().isUnsupportedMediaType())
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("COMMON_415_000"))
+				.andExpect(jsonPath("$.error.message").value("지원하지 않는 미디어 타입입니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+		verify(authSessionService).isActiveSession(SESSION_ID, GUARDIAN_ID);
+		verifyNoMoreInteractions(authSessionService);
+		verifyNoInteractions(tokenReissueService);
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = {"{}", "{\"refreshToken\":null}", "{\"refreshToken\":\" \"}"})
 	void 유효한_AT로_RT_없이_로그아웃을_요청하면_400을_반환한다(String body) throws Exception {

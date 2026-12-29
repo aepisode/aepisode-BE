@@ -11,7 +11,6 @@ import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.sopt.aepisode.global.response.BaseResponse;
-import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,12 +26,12 @@ public class AuthController {
 	private final TokenReissueService tokenReissueService;
 	private final AuthSessionService authSessionService;
 
-	@PostMapping(value = "/token/refresh", consumes = MediaType.APPLICATION_JSON_VALUE)
+	@PostMapping("/token/refresh")
 	public BaseResponse<TokenPair> reissue(@Valid @RequestBody TokenReissueRequest request) {
 		return BaseResponse.success(tokenReissueService.reissue(request.refreshToken(), request.requestId()));
 	}
 
-	@PostMapping(value = "/logout", consumes = MediaType.APPLICATION_JSON_VALUE)
+	@PostMapping("/logout")
 	public BaseResponse<Void> logout(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody LogoutRequest request) {
 		if (jwt == null) {
 			throw new BusinessException(AuthErrorCode.AUTHENTICATION_REQUIRED);
