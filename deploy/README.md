@@ -86,7 +86,7 @@ cd ~/aepisode/deploy
 ```bash
 docker build -t aepisode-be:local .
 cd deploy
-# env/prod.env, env/dev.env를 로컬 DB 연결 값으로 만든 뒤
+# env/prod.env, env/dev.env를 로컬 DB 값으로 만든 뒤
 # 인증서 폴더는 로컬 폴더로 바꿔서 실행 (기본값 /etc/letsencrypt는 맥에서 연결할 수 없음)
 mkdir -p /tmp/aepisode-le /tmp/aepisode-acme
 LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-be PULL=0 ./deploy.sh prod prod-local
