@@ -10,7 +10,7 @@ Java 21 LTS, Spring Boot 4.1.0, Spring Data JPA, PostgreSQL 18, Flyway, Spring A
 
 | 작업 | 문서 |
 | --- | --- |
-| 기능 구현, 구조·의존성, 리팩터링, 패키지·클래스·리소스 추가 및 네이밍 | [구조와 코드 규칙](docs/agents/architecture.md) |
+| 기능 구현, 구조·의존성, 리팩터링, 주석 작성, 패키지·클래스·리소스 추가 및 네이밍 | [구조와 코드 규칙](docs/agents/architecture.md) |
 | Controller, DTO, API 계약, 응답, 에러 코드·예외 처리 | [API 규칙](docs/agents/api-convention.md) |
 | Entity, Repository, JPA, DB 스키마, 트랜잭션, Flyway | [데이터베이스](docs/agents/database.md) |
 | 동화 생성, 외부 AI, 콘텐츠 검수, 비동기 Worker, SQS·재시도 | [외부 AI와 Worker](docs/agents/external-ai.md) |
@@ -52,7 +52,9 @@ Modular Monolith에서 도메인별 패키지와 계층 책임을 지키고 기�
 
 - 신규 기능 및 비즈니스 로직 변경 시 관련 테스트를 작성한다.
 - 버그 수정 시 재발을 방지할 수 있는 회귀 테스트를 작성한다.
-- 기존 프로젝트의 테스트 구조와 네이밍 규칙을 준수한다.
+- 기존 프로젝트의 테스트 구조를 유지한다.
+- 테스트 메서드 이름은 한글로 `상황_결과` 형식으로 작성한다. 예시: `별이_없으면_동화_제작을_요청할_수_없다`.
+- 클래스명, 변수명, 도우미 메서드명 등 테스트 메서드 이름을 제외한 코드 식별자는 영어로 작성한다.
 - 테스트 간 독립성을 유지한다.
 - 일반적인 자동화 테스트에서는 외부 API를 Mock, Stub, Fake 등으로 대체한다.
 - 실제 과금이 발생하는 API 호출은 명시적으로 허용된 경우에만 수행한다.
