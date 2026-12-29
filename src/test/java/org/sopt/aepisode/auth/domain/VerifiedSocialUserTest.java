@@ -65,4 +65,19 @@ class VerifiedSocialUserTest {
 
 		assertThat(first).isNotEqualTo(second);
 	}
+
+	@Test
+	void 소셜_사용자_정보에_이메일이_없어도_검증된_사용자_정보를_생성할_수_있다() {
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.APPLE, "test-subject");
+
+		assertThat(user.loginEmail()).isNull();
+	}
+
+	@Test
+	void 검증된_사용자_정보를_문자열로_변환하면_개인정보를_노출하지_않는다() {
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.APPLE, "test-subject", "test@example.com");
+
+		assertThat(user.loginEmail()).isEqualTo("test@example.com");
+		assertThat(user.toString()).doesNotContain(user.subject(), user.loginEmail());
+	}
 }

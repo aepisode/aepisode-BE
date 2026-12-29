@@ -23,11 +23,16 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
+import org.sopt.aepisode.auth.domain.SocialProvider;
+import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
+import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.global.exception.BusinessException;
+import org.sopt.aepisode.guardian.dto.GuardianLoginResult;
+import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -49,6 +54,9 @@ class AuthSessionServiceTest {
 	@Mock
 	private AccessTokenService accessTokenService;
 
+	@Mock
+	private GuardianService guardianService;
+
 	private final RefreshTokenService refreshTokenService = new RefreshTokenService(EXPIRATION_SECONDS);
 
 	private AuthSessionService authSessionService;
@@ -56,8 +64,61 @@ class AuthSessionServiceTest {
 	@BeforeEach
 	void setUp() {
 		authSessionService = new AuthSessionService(
-				authSessionRepository, refreshTokenRepository, accessTokenService, refreshTokenService
+				authSessionRepository, refreshTokenRepository, accessTokenService, refreshTokenService, guardianService
 		);
+	}
+
+	@Test
+	void 신규_보호자가_로그인하면_신규_회원_정보와_토큰을_반환한다() {
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.APPLE, "test-subject", "test@example.com");
+		when(guardianService.findOrRegisterForLogin("APPLE", user.subject(), user.loginEmail()))
+				.thenReturn(Optional.of(new GuardianLoginResult(GUARDIAN_ID, true)));
+		stubSessionSave();
+		when(accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID)).thenReturn(ACCESS_TOKEN);
+
+		SocialLoginResult result = authSessionService.login(user);
+
+		assertThat(result.isNewUser()).isTrue();
+		assertThat(result.accessToken()).isEqualTo(ACCESS_TOKEN);
+		assertThat(result.refreshToken()).isNotBlank();
+		assertThat(result.toString()).doesNotContain(result.accessToken(), result.refreshToken());
+		InOrder order = inOrder(guardianService, authSessionRepository);
+		order.verify(guardianService).findOrRegisterForLogin("APPLE", user.subject(), user.loginEmail());
+		order.verify(authSessionRepository).saveAndFlush(any(AuthSession.class));
+	}
+
+	@Test
+	void 기존_보호자가_로그인하면_기존_회원_정보와_토큰을_반환한다() {
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.GOOGLE, "test-subject");
+		when(guardianService.findOrRegisterForLogin("GOOGLE", user.subject(), null))
+				.thenReturn(Optional.of(new GuardianLoginResult(GUARDIAN_ID, false)));
+		stubSessionSave();
+		when(accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID)).thenReturn(ACCESS_TOKEN);
+
+		SocialLoginResult result = authSessionService.login(user);
+
+		assertThat(result.isNewUser()).isFalse();
+		assertThat(result.accessToken()).isEqualTo(ACCESS_TOKEN);
+		assertThat(result.refreshToken()).isNotBlank();
+	}
+
+	@Test
+	void 로그인할_수_없는_보호자이면_세션과_토큰을_발급하지_않는다() {
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.GOOGLE, "test-subject");
+		when(guardianService.findOrRegisterForLogin("GOOGLE", user.subject(), null)).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> authSessionService.login(user))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+		verifyNoInteractions(authSessionRepository, refreshTokenRepository, accessTokenService);
+	}
+
+	@Test
+	void 검증된_소셜_사용자_정보가_없으면_로그인할_수_없다() {
+		assertThatThrownBy(() -> authSessionService.login(null))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+		verifyNoInteractions(guardianService, authSessionRepository, refreshTokenRepository, accessTokenService);
 	}
 
 	@Test

@@ -8,11 +8,15 @@ import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
+import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
+import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.global.exception.BusinessException;
+import org.sopt.aepisode.guardian.dto.GuardianLoginResult;
+import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +31,19 @@ public class AuthSessionService {
 	private final RefreshTokenRepository refreshTokenRepository;
 	private final AccessTokenService accessTokenService;
 	private final RefreshTokenService refreshTokenService;
+	private final GuardianService guardianService;
+
+	@Transactional
+	public SocialLoginResult login(VerifiedSocialUser verifiedUser) {
+		if (verifiedUser == null) {
+			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
+		GuardianLoginResult guardian = guardianService.findOrRegisterForLogin(
+				verifiedUser.provider().name(), verifiedUser.subject(), verifiedUser.loginEmail()
+		).orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_CREDENTIALS));
+		TokenPair tokens = createSession(guardian.guardianId());
+		return new SocialLoginResult(tokens.accessToken(), tokens.refreshToken(), guardian.isNewUser());
+	}
 
 	@Transactional
 	public TokenPair createSession(Long guardianId) {

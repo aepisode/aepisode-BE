@@ -11,15 +11,28 @@ import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
+import org.sopt.aepisode.auth.domain.SocialProvider;
+import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
+import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
+import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.global.config.JpaAuditingConfig;
+import org.sopt.aepisode.global.exception.BusinessException;
+import org.sopt.aepisode.guardian.domain.Guardian;
+import org.sopt.aepisode.guardian.repository.GuardianRepository;
+import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -38,7 +51,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
-@Import({JpaAuditingConfig.class, AuthSessionService.class, RefreshTokenService.class})
+@Import({JpaAuditingConfig.class, AuthSessionService.class, RefreshTokenService.class, GuardianService.class})
 @ActiveProfiles("test")
 class AuthSessionServiceIntegrationTest {
 
@@ -55,6 +68,9 @@ class AuthSessionServiceIntegrationTest {
 	private RefreshTokenRepository refreshTokenRepository;
 
 	@Autowired
+	private GuardianRepository guardianRepository;
+
+	@Autowired
 	private JdbcTemplate jdbc;
 
 	@Autowired
@@ -65,6 +81,137 @@ class AuthSessionServiceIntegrationTest {
 
 	@MockitoBean
 	private AccessTokenService accessTokenService;
+
+	@Test
+	void 처음_로그인하면_보호자를_등록하고_다시_로그인하면_같은_보호자를_사용한다() {
+		String subject = UUID.randomUUID().toString();
+		String email = "test@example.com";
+		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
+				.thenReturn("test-access-token");
+
+		SocialLoginResult first = authSessionService.login(new VerifiedSocialUser(SocialProvider.APPLE, subject, email));
+		SocialLoginResult second = authSessionService.login(new VerifiedSocialUser(SocialProvider.APPLE, subject));
+		entityManager.flush();
+		entityManager.clear();
+
+		Long guardianId = findGuardianId(first);
+		Guardian guardian = guardianRepository.findById(guardianId).orElseThrow();
+		assertThat(first.isNewUser()).isTrue();
+		assertThat(second.isNewUser()).isFalse();
+		assertThat(findGuardianId(second)).isEqualTo(guardianId);
+		assertThat(guardian.getProvider()).isEqualTo("APPLE");
+		assertThat(guardian.getSubject()).isEqualTo(subject);
+		assertThat(guardian.getLoginEmail()).isEqualTo(email);
+		assertThat(guardian.isActive()).isTrue();
+		assertThat(guardian.getCreatedAt()).isNotNull();
+		assertThat(guardian.getUpdatedAt()).isNotNull();
+		assertThat(first.refreshToken()).isNotEqualTo(second.refreshToken());
+	}
+
+	@Test
+	void 소셜_제공자가_다르면_식별자와_이메일이_같아도_별도_보호자로_등록한다() {
+		String subject = UUID.randomUUID().toString();
+		String email = "test@example.com";
+		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
+				.thenReturn("test-access-token");
+
+		SocialLoginResult google = authSessionService.login(new VerifiedSocialUser(SocialProvider.GOOGLE, subject, email));
+		SocialLoginResult apple = authSessionService.login(new VerifiedSocialUser(SocialProvider.APPLE, subject, email));
+
+		assertThat(google.isNewUser()).isTrue();
+		assertThat(apple.isNewUser()).isTrue();
+		assertThat(findGuardianId(google)).isNotEqualTo(findGuardianId(apple));
+	}
+
+	@Test
+	void 기존_보호자가_새로운_이메일로_로그인하면_이메일을_갱신한다() {
+		String subject = UUID.randomUUID().toString();
+		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
+				.thenReturn("test-access-token");
+		SocialLoginResult first = authSessionService.login(new VerifiedSocialUser(SocialProvider.GOOGLE, subject));
+
+		SocialLoginResult second = authSessionService.login(
+				new VerifiedSocialUser(SocialProvider.GOOGLE, subject, "test@example.com"));
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(second.isNewUser()).isFalse();
+		assertThat(findGuardianId(first)).isEqualTo(findGuardianId(second));
+		assertThat(guardianRepository.findById(findGuardianId(second)).orElseThrow().getLoginEmail())
+				.isEqualTo("test@example.com");
+	}
+
+	@Test
+	void 활성_상태가_아닌_보호자는_로그인할_수_없다() {
+		String subject = UUID.randomUUID().toString();
+		Long guardianId = jdbc.queryForObject("""
+				INSERT INTO guardian (provider, subject, status, created_at, updated_at)
+				VALUES ('GOOGLE', ?, 'INACTIVE', now(), now()) RETURNING id
+				""", Long.class, subject);
+
+		assertThatThrownBy(() -> authSessionService.login(new VerifiedSocialUser(SocialProvider.GOOGLE, subject)))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+		assertThat(authSessionRepository.findAllByGuardianIdAndRevokedAtIsNull(guardianId)).isEmpty();
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void 신규_회원의_토큰_발급에_실패하면_보호자_등록도_롤백된다() {
+		String subject = UUID.randomUUID().toString();
+		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
+				.thenThrow(new JwtEncodingException("Access Token 발급 실패"));
+
+		assertThatThrownBy(() -> authSessionService.login(new VerifiedSocialUser(SocialProvider.GOOGLE, subject)))
+				.isInstanceOf(JwtEncodingException.class);
+
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM guardian WHERE provider = 'GOOGLE' AND subject = ?",
+				Long.class, subject)).isZero();
+		ArgumentCaptor<UUID> sessionId = ArgumentCaptor.forClass(UUID.class);
+		verify(accessTokenService).issueAccessToken(any(Long.class), sessionId.capture());
+		assertThat(authSessionRepository.findById(sessionId.getValue())).isEmpty();
+		assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(sessionId.getValue(), RefreshTokenStatus.ACTIVE))
+				.isEmpty();
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void 동일한_소셜_계정으로_동시에_로그인하면_보호자는_한_명만_등록된다() throws Exception {
+		String subject = UUID.randomUUID().toString();
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.GOOGLE, subject);
+		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
+				.thenReturn("test-access-token");
+		CountDownLatch ready = new CountDownLatch(2);
+		CountDownLatch start = new CountDownLatch(1);
+
+		try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+			Future<SocialLoginResult> first = executor.submit(() -> loginConcurrently(user, ready, start));
+			Future<SocialLoginResult> second = executor.submit(() -> loginConcurrently(user, ready, start));
+			assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+			start.countDown();
+			SocialLoginResult firstResult = first.get(10, TimeUnit.SECONDS);
+			SocialLoginResult secondResult = second.get(10, TimeUnit.SECONDS);
+
+			assertThat(firstResult.isNewUser()).isNotEqualTo(secondResult.isNewUser());
+			assertThat(findGuardianId(firstResult)).isEqualTo(findGuardianId(secondResult));
+			assertThat(firstResult.refreshToken()).isNotEqualTo(secondResult.refreshToken());
+			assertThat(jdbc.queryForObject("SELECT count(*) FROM guardian WHERE provider = 'GOOGLE' AND subject = ?",
+					Long.class, subject)).isEqualTo(1L);
+		} finally {
+			jdbc.update("""
+					DELETE FROM refresh_token WHERE session_id IN (
+					    SELECT s.id FROM auth_session s JOIN guardian g ON g.id = s.guardian_id
+					    WHERE g.provider = 'GOOGLE' AND g.subject = ?
+					)
+					""", subject);
+			jdbc.update("""
+					DELETE FROM auth_session WHERE guardian_id IN (
+					    SELECT id FROM guardian WHERE provider = 'GOOGLE' AND subject = ?
+					)
+					""", subject);
+			jdbc.update("DELETE FROM guardian WHERE provider = 'GOOGLE' AND subject = ?", subject);
+		}
+	}
 
 	@Test
 	void 동일한_보호자가_여러_번_로그인하면_서로_독립적인_활성_세션을_생성한다() {
@@ -206,5 +353,18 @@ class AuthSessionServiceIntegrationTest {
 
 	private RefreshToken findToken(String refreshToken) {
 		return refreshTokenRepository.findByTokenHash(refreshTokenService.hashRefreshToken(refreshToken)).orElseThrow();
+	}
+
+	private Long findGuardianId(SocialLoginResult result) {
+		return authSessionRepository.findById(findToken(result.refreshToken()).getSessionId()).orElseThrow().getGuardianId();
+	}
+
+	private SocialLoginResult loginConcurrently(VerifiedSocialUser user, CountDownLatch ready, CountDownLatch start)
+			throws InterruptedException {
+		ready.countDown();
+		if (!start.await(10, TimeUnit.SECONDS)) {
+			throw new IllegalStateException("동시 로그인 테스트 시작 대기 시간 초과");
+		}
+		return authSessionService.login(user);
 	}
 }

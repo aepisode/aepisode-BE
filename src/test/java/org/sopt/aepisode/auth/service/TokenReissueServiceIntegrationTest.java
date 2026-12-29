@@ -29,6 +29,7 @@ import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.global.config.JpaAuditingConfig;
 import org.sopt.aepisode.global.exception.BusinessException;
+import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -47,7 +48,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
-@Import({JpaAuditingConfig.class, TokenReissueService.class, AuthSessionService.class, RefreshTokenService.class})
+@Import({JpaAuditingConfig.class, TokenReissueService.class, AuthSessionService.class, RefreshTokenService.class,
+		GuardianService.class})
 @ActiveProfiles("test")
 class TokenReissueServiceIntegrationTest {
 
