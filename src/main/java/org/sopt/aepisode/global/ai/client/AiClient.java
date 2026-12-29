@@ -12,6 +12,7 @@ public class AiClient {
 
     private final AiSwitch aiSwitch;
 
+    // 대본, 그림, 음성, 내용 확인까지 외부 AI 호출은 모두 이 메서드로만 보낸다.
     public <T> T call(Supplier<T> action) {
         aiSwitch.checkEnabled();
 
