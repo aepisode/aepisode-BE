@@ -87,7 +87,7 @@ CREATE TABLE script (
     rewrite_used   BOOLEAN      NOT NULL,
     completed_at   TIMESTAMPTZ,
     last_edited_at TIMESTAMPTZ,
-    -- 완성하거나 마지막으로 고친 때부터 7일. 만드는 중에는 아직 값이 없다.
+    -- 완성하거나 마지막으로 고친 때부터 7일. 만드는 중에는 아직 값이 없을 수 있다.
     expires_at     TIMESTAMPTZ,
     created_at     TIMESTAMPTZ  NOT NULL,
     updated_at     TIMESTAMPTZ  NOT NULL,
@@ -100,6 +100,13 @@ CREATE TABLE script (
     -- 완성된 대본만 고칠 수 있다.
     CONSTRAINT ck_script_last_edited_at CHECK (
         last_edited_at IS NULL OR (completed_at IS NOT NULL AND last_edited_at >= completed_at)
+    ),
+    -- 계산은 서버 코드가 하고, DB는 완성된 대본의 만료일이 비거나 틀리면 막는다.
+    -- 만들다 실패한 대본도 남은 고민을 지울 날짜를 적을 수 있도록 완성 전에는 검사하지 않는다.
+    CONSTRAINT ck_script_expires_at CHECK (
+        completed_at IS NULL
+        OR (expires_at IS NOT NULL
+            AND expires_at = COALESCE(last_edited_at, completed_at) + INTERVAL '168 hours')
     )
 );
 

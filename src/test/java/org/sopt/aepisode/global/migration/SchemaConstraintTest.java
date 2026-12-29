@@ -98,6 +98,34 @@ class SchemaConstraintTest {
 		assertViolates("ck_script_last_edited_at", () -> updateScriptTimes(scriptId, completedAfter, editedAfter));
 	}
 
+	@ParameterizedTest
+	@CsvSource(value = {"NULL", "completed_at + INTERVAL '6 days'", "completed_at + INTERVAL '7 days'"})
+	void 완성된_대본의_만료일이_비었거나_마지막_수정에서_7일_뒤가_아니면_저장할_수_없다(String expiresAt) {
+		long scriptId = insertScript(insertGuardian("a"), "key", "READY");
+		updateScriptTimes(scriptId, 1, 2);
+
+		assertViolates("ck_script_expires_at",
+			() -> jdbc.update("UPDATE script SET expires_at = " + expiresAt + " WHERE id = ?", scriptId));
+	}
+
+	@Test
+	void 대본을_고치고_만료일을_늘리지_않으면_저장할_수_없다() {
+		long scriptId = insertScript(insertGuardian("a"), "key", "READY");
+		updateScriptTimes(scriptId, 1, null);
+
+		assertViolates("ck_script_expires_at", () -> jdbc.update(
+			"UPDATE script SET last_edited_at = completed_at + INTERVAL '1 day' WHERE id = ?", scriptId));
+	}
+
+	@Test
+	void 만들다_실패한_대본에도_만료일을_저장할_수_있다() {
+		long scriptId = insertScript(insertGuardian("a"), "key", "FAILED");
+
+		assertThatCode(() -> jdbc.update(
+			"UPDATE script SET expires_at = created_at + INTERVAL '7 days' WHERE id = ?", scriptId))
+			.doesNotThrowAnyException();
+	}
+
 	@Test
 	void 대본을_지우면_동화의_대본_연결만_비워지고_주인은_남는다() {
 		long guardianId = insertGuardian("a");
@@ -210,8 +238,10 @@ class SchemaConstraintTest {
 	private void updateScriptTimes(long scriptId, Integer completedAfterMinutes, Integer editedAfterMinutes) {
 		jdbc.update("""
 			UPDATE script SET completed_at = created_at + make_interval(mins => ?),
-				last_edited_at = created_at + make_interval(mins => ?) WHERE id = ?""",
-			completedAfterMinutes, editedAfterMinutes, scriptId);
+				last_edited_at = created_at + make_interval(mins => ?),
+				expires_at = created_at + make_interval(mins => ?) + INTERVAL '7 days' WHERE id = ?""",
+			completedAfterMinutes, editedAfterMinutes,
+			editedAfterMinutes != null ? editedAfterMinutes : completedAfterMinutes, scriptId);
 	}
 
 	private long insertStory(long ownerId, Long scriptId, String status) {
