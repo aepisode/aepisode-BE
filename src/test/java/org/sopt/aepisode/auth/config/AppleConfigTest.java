@@ -2,14 +2,17 @@ package org.sopt.aepisode.auth.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Base64;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.aepisode.auth.infrastructure.apple.AppleIdentityTokenVerifier;
 import org.springframework.boot.context.properties.bind.validation.BindValidationException;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 
 class AppleConfigTest {
 
@@ -27,6 +30,7 @@ class AppleConfigTest {
 		contextRunner.run(context -> {
 			assertThat(context).hasNotFailed();
 			assertThat(context).doesNotHaveBean(AppleProperties.class);
+			assertThat(context).doesNotHaveBean(AppleIdentityTokenVerifier.class);
 		});
 	}
 
@@ -36,6 +40,7 @@ class AppleConfigTest {
 				.run(context -> {
 					assertThat(context).hasNotFailed();
 					assertThat(context).doesNotHaveBean(AppleProperties.class);
+					assertThat(context).doesNotHaveBean(AppleIdentityTokenVerifier.class);
 				});
 	}
 
@@ -43,12 +48,24 @@ class AppleConfigTest {
 	void Apple_로그인을_활성화하고_필수_정보를_설정하면_프로퍼티가_등록된다() {
 		withAppleCredentials().run(context -> {
 			assertThat(context).hasSingleBean(AppleProperties.class);
+			assertThat(context).hasSingleBean(AppleIdentityTokenVerifier.class);
 			AppleProperties properties = context.getBean(AppleProperties.class);
 			assertThat(properties.getClientId()).isEqualTo("org.sopt.aepisode.test");
 			assertThat(properties.getTeamId()).isEqualTo("test-team-id");
 			assertThat(properties.getKeyId()).isEqualTo("test-key-id");
 			assertThat(properties.getPrivateKey()).isEqualTo("test-private-key");
 		});
+	}
+
+	@Test
+	void Apple_로그인을_활성화해도_Aepisode_JwtDecoder와_충돌하지_않는다() {
+		withAppleCredentials()
+				.withPropertyValues("jwt.secret=" + Base64.getEncoder().encodeToString(new byte[32]))
+				.withUserConfiguration(JwtConfig.class)
+				.run(context -> {
+					assertThat(context).hasSingleBean(AppleIdentityTokenVerifier.class);
+					assertThat(context).hasSingleBean(JwtDecoder.class);
+				});
 	}
 
 	@Test

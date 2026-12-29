@@ -1,0 +1,299 @@
+package org.sopt.aepisode.auth.infrastructure.apple;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.KeyUse;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.PlainJWT;
+import com.nimbusds.jwt.SignedJWT;
+import java.net.SocketTimeoutException;
+import java.time.Instant;
+import java.util.Date;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.aepisode.auth.domain.SocialProvider;
+import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
+import org.sopt.aepisode.auth.exception.AuthErrorCode;
+import org.sopt.aepisode.global.exception.BusinessException;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestTemplate;
+
+class AppleIdentityTokenVerifierTest {
+
+	private static final String ISSUER = "https://appleid.apple.com";
+	private static final String JWK_SET_URI = ISSUER + "/auth/keys";
+	private static final String CLIENT_ID = "org.sopt.aepisode.test";
+	private static final String SUBJECT = "apple-user-id";
+	private static final String NONCE = "expected-nonce";
+
+	private static RSAKey signingKey;
+	private static RSAKey otherKey;
+
+	private final RestTemplate restTemplate = new RestTemplate();
+	private final MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+	private final AppleIdentityTokenVerifier verifier = new AppleIdentityTokenVerifier(CLIENT_ID, restTemplate);
+
+	@BeforeAll
+	static void generateKeys() throws JOSEException {
+		signingKey = generateKey("apple-key");
+		otherKey = generateKey("other-key");
+	}
+
+	@AfterEach
+	void verifyRequests() {
+		server.verify();
+	}
+
+	@Test
+	void 유효한_Identity_Token을_검증하면_Apple_사용자_정보가_반환된다() throws JOSEException {
+		expectPublicKey(signingKey);
+
+		VerifiedSocialUser user = verifier.verify(sign(validClaims().build()), NONCE);
+
+		assertThat(user).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT));
+	}
+
+	@Test
+	void 동일한_공개키로_서명한_Token을_검증하면_캐시된_공개키를_사용한다() throws JOSEException {
+		expectPublicKey(signingKey);
+
+		verifier.verify(sign(validClaims().build()), NONCE);
+		verifier.verify(sign(validClaims().subject("another-user").build()), NONCE);
+	}
+
+	@Test
+	void Apple_공개키가_교체되면_새로운_kid에_해당하는_공개키를_조회한다() throws JOSEException {
+		expectPublicKey(signingKey);
+		expectPublicKey(otherKey);
+
+		verifier.verify(sign(validClaims().build()), NONCE);
+		String rotatedToken = sign(validClaims().build(), otherKey, otherKey.getKeyID(), JWSAlgorithm.RS256);
+
+		assertThat(verifier.verify(rotatedToken, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT));
+	}
+
+	@Test
+	void 다른_개인키로_서명한_Token은_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+		String forgedToken = sign(validClaims().build(), otherKey, signingKey.getKeyID(), JWSAlgorithm.RS256);
+
+		assertInvalidToken(forgedToken, NONCE);
+	}
+
+	@Test
+	void 조회한_공개키에_일치하는_kid가_없으면_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+		expectPublicKey(signingKey);
+		verifier.verify(sign(validClaims().build()), NONCE);
+		String unknownKeyToken = sign(validClaims().build(), otherKey, otherKey.getKeyID(), JWSAlgorithm.RS256);
+
+		assertInvalidToken(unknownKeyToken, NONCE);
+	}
+
+	@Test
+	void kid가_누락된_Token은_검증에_실패한다() throws JOSEException {
+		String token = sign(validClaims().build(), signingKey, null, JWSAlgorithm.RS256);
+
+		assertInvalidToken(token, NONCE);
+	}
+
+	@Test
+	void RS256이_아닌_알고리즘으로_서명한_Token은_검증에_실패한다() throws JOSEException {
+		String token = sign(validClaims().build(), signingKey, signingKey.getKeyID(), JWSAlgorithm.RS384);
+
+		assertInvalidToken(token, NONCE);
+	}
+
+	@Test
+	void 서명하지_않은_Token은_검증에_실패한다() {
+		assertInvalidToken(new PlainJWT(validClaims().build()).serialize(), NONCE);
+	}
+
+	@Test
+	void 서명이_변조된_Token은_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+		String token = sign(validClaims().build());
+		String tamperedToken = token.substring(0, token.lastIndexOf('.') + 1) + "AA";
+
+		assertInvalidToken(tamperedToken, NONCE);
+	}
+
+	@Test
+	void 발급자가_Apple이_아니면_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+
+		assertInvalidToken(sign(validClaims().issuer("https://other.example").build()), NONCE);
+	}
+
+	@Test
+	void 다른_애플리케이션에_발급된_Token은_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+
+		assertInvalidToken(sign(validClaims().audience("other-app").build()), NONCE);
+	}
+
+	@Test
+	void 허용_시간_오차를_넘겨_만료된_Token은_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+		Instant now = Instant.now();
+		String token = sign(validClaims()
+				.issueTime(Date.from(now.minusSeconds(600)))
+				.expirationTime(Date.from(now.minusSeconds(120)))
+				.build());
+
+		assertInvalidToken(token, NONCE);
+	}
+
+	@Test
+	void 발급_후_60초가_지나도_만료되지_않은_Token은_검증에_성공한다() throws JOSEException {
+		expectPublicKey(signingKey);
+		String token = sign(validClaims().issueTime(Date.from(Instant.now().minusSeconds(600))).build());
+
+		assertThat(verifier.verify(token, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT));
+	}
+
+	@Test
+	void 허용_시간_오차를_넘겨_발급_시각이_미래인_Token은_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+		String token = sign(validClaims().issueTime(Date.from(Instant.now().plusSeconds(120))).build());
+
+		assertInvalidToken(token, NONCE);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"iss", "aud", "iat", "exp", "nonce"})
+	void 필수_Claim이_누락된_Token은_검증에_실패한다(String claimName) throws JOSEException {
+		expectPublicKey(signingKey);
+
+		assertInvalidToken(sign(validClaims().claim(claimName, null).build()), NONCE);
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = {" "})
+	void 사용자_식별자가_없거나_공백인_Token은_검증에_실패한다(String subject) throws JOSEException {
+		assertInvalidToken(sign(validClaims().subject(subject).build()), NONCE);
+	}
+
+	@Test
+	void 사용자_식별자가_문자열이_아닌_Token은_검증에_실패한다() throws JOSEException {
+		assertInvalidToken(sign(validClaims().claim("sub", 123L).build()), NONCE);
+	}
+
+	@Test
+	void Nonce가_일치하지_않는_Token은_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+
+		assertInvalidToken(sign(validClaims().build()), "different-nonce");
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = {" ", "invalid-token"})
+	void Identity_Token이_없거나_형식이_잘못되면_검증에_실패한다(String token) {
+		assertInvalidToken(token, NONCE);
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = {" "})
+	void 검증할_Nonce가_없으면_검증에_실패한다(String nonce) throws JOSEException {
+		assertInvalidToken(sign(validClaims().build()), nonce);
+	}
+
+	@Test
+	void Apple_공개키_조회에_실패하면_인증_서비스_이용_불가_예외가_발생한다() throws JOSEException {
+		server.expect(requestTo(JWK_SET_URI))
+				.andExpect(method(HttpMethod.GET))
+				.andRespond(withServerError());
+
+		assertUnavailable(sign(validClaims().build()));
+	}
+
+	@Test
+	void Apple_공개키_조회_시간을_초과하면_인증_서비스_이용_불가_예외가_발생한다() throws JOSEException {
+		server.expect(requestTo(JWK_SET_URI))
+				.andExpect(method(HttpMethod.GET))
+				.andRespond(withException(new SocketTimeoutException()));
+
+		assertUnavailable(sign(validClaims().build()));
+	}
+
+	@Test
+	void Apple_공개키_응답_형식이_잘못되면_인증_서비스_이용_불가_예외가_발생한다() throws JOSEException {
+		server.expect(requestTo(JWK_SET_URI))
+				.andExpect(method(HttpMethod.GET))
+				.andRespond(withSuccess("invalid-jwk-set", MediaType.APPLICATION_JSON));
+
+		assertUnavailable(sign(validClaims().build()));
+	}
+
+	private static RSAKey generateKey(String keyId) throws JOSEException {
+		return new RSAKeyGenerator(2048)
+				.keyID(keyId)
+				.keyUse(KeyUse.SIGNATURE)
+				.algorithm(JWSAlgorithm.RS256)
+				.generate();
+	}
+
+	private JWTClaimsSet.Builder validClaims() {
+		Instant now = Instant.now();
+		return new JWTClaimsSet.Builder()
+				.issuer(ISSUER)
+				.audience(CLIENT_ID)
+				.subject(SUBJECT)
+				.issueTime(Date.from(now))
+				.expirationTime(Date.from(now.plusSeconds(300)))
+				.claim("nonce", NONCE);
+	}
+
+	private String sign(JWTClaimsSet claims) throws JOSEException {
+		return sign(claims, signingKey, signingKey.getKeyID(), JWSAlgorithm.RS256);
+	}
+
+	private String sign(JWTClaimsSet claims, RSAKey key, String keyId, JWSAlgorithm algorithm) throws JOSEException {
+		JWSHeader header = new JWSHeader.Builder(algorithm).keyID(keyId).build();
+		SignedJWT jwt = new SignedJWT(header, claims);
+		jwt.sign(new RSASSASigner(key));
+		return jwt.serialize();
+	}
+
+	private void expectPublicKey(RSAKey key) {
+		server.expect(requestTo(JWK_SET_URI))
+				.andExpect(method(HttpMethod.GET))
+				.andRespond(withSuccess(new JWKSet(key.toPublicJWK()).toString(), MediaType.APPLICATION_JSON));
+	}
+
+	private void assertInvalidToken(String token, String nonce) {
+		assertThatThrownBy(() -> verifier.verify(token, nonce))
+				.isInstanceOfSatisfying(BusinessException.class, exception ->
+						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_SOCIAL_TOKEN)
+				);
+	}
+
+	private void assertUnavailable(String token) {
+		assertThatThrownBy(() -> verifier.verify(token, NONCE))
+				.isInstanceOfSatisfying(BusinessException.class, exception ->
+						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.SOCIAL_AUTHENTICATION_UNAVAILABLE)
+				);
+	}
+}
