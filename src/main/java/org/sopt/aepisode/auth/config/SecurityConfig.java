@@ -19,7 +19,9 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.transaction.TransactionException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -50,6 +52,10 @@ public class SecurityConfig {
 		JwtAuthenticationConverter jwtAuthenticationConverter = new JwtAuthenticationConverter();
 		// 역할·권한 정책이 확정되기 전까지 토큰의 scope를 애플리케이션 권한으로 사용하지 않는다.
 		jwtAuthenticationConverter.setJwtGrantedAuthoritiesConverter(jwt -> List.of());
+		PathPatternRequestMatcher tokenRefreshRequest = PathPatternRequestMatcher.pathPattern(
+				HttpMethod.POST, "/api/v1/auth/token/refresh"
+		);
+		BearerTokenAuthenticationConverter bearerTokenAuthenticationConverter = new BearerTokenAuthenticationConverter();
 
 		http.sessionManagement(
 				session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
@@ -67,6 +73,8 @@ public class SecurityConfig {
 				.oauth2ResourceServer(resourceServer -> resourceServer
 						.authenticationEntryPoint(securityExceptionHandler)
 						.accessDeniedHandler(securityExceptionHandler)
+						.authenticationConverter(request -> tokenRefreshRequest.matches(request)
+								? null : bearerTokenAuthenticationConverter.convert(request))
 						.jwt(jwt -> jwt
 								.decoder(jwtDecoder)
 								.jwtAuthenticationConverter(token -> {
@@ -79,6 +87,7 @@ public class SecurityConfig {
 						.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
 						.requestMatchers(HttpMethod.GET, PUBLIC_READ_PATHS).permitAll()
 						.requestMatchers(HttpMethod.HEAD, PUBLIC_READ_PATHS).permitAll()
+						.requestMatchers(tokenRefreshRequest).permitAll()
 						.anyRequest().authenticated()
 				);
 
