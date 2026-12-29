@@ -1,0 +1,84 @@
+package org.sopt.aepisode.auth.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.context.properties.bind.validation.BindValidationException;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.StandardEnvironment;
+
+class AppleConfigTest {
+
+	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
+			.withInitializer(context -> {
+				MutablePropertySources propertySources = context.getEnvironment().getPropertySources();
+				propertySources.remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+				propertySources.remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+				new ConfigDataApplicationContextInitializer().initialize(context);
+			})
+			.withUserConfiguration(AppleConfig.class);
+
+	@Test
+	void Apple_로그인_설정이_없으면_Apple_로그인이_비활성화된다() {
+		contextRunner.run(context -> {
+			assertThat(context).hasNotFailed();
+			assertThat(context).doesNotHaveBean(AppleProperties.class);
+		});
+	}
+
+	@Test
+	void Apple_로그인을_비활성화하면_인증_정보가_없어도_컨텍스트가_시작된다() {
+		contextRunner.withPropertyValues("APPLE_LOGIN_ENABLED=false")
+				.run(context -> {
+					assertThat(context).hasNotFailed();
+					assertThat(context).doesNotHaveBean(AppleProperties.class);
+				});
+	}
+
+	@Test
+	void Apple_로그인을_활성화하고_필수_정보를_설정하면_프로퍼티가_등록된다() {
+		withAppleCredentials().run(context -> {
+			assertThat(context).hasSingleBean(AppleProperties.class);
+			AppleProperties properties = context.getBean(AppleProperties.class);
+			assertThat(properties.getClientId()).isEqualTo("org.sopt.aepisode.test");
+			assertThat(properties.getTeamId()).isEqualTo("test-team-id");
+			assertThat(properties.getKeyId()).isEqualTo("test-key-id");
+			assertThat(properties.getPrivateKey()).isEqualTo("test-private-key");
+		});
+	}
+
+	@Test
+	void Apple_로그인을_활성화하고_인증_정보를_설정하지_않으면_컨텍스트_시작에_실패한다() {
+		contextRunner.withPropertyValues("APPLE_LOGIN_ENABLED=true")
+				.run(context -> {
+					assertThat(context).hasFailed();
+					assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(BindValidationException.class);
+				});
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"APPLE_CLIENT_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY"})
+	void Apple_로그인_필수_정보가_공백이면_컨텍스트_시작에_실패한다(String propertyName) {
+		withAppleCredentials().withPropertyValues(propertyName + "=")
+				.run(context -> {
+					assertThat(context).hasFailed();
+					assertThat(context.getStartupFailure())
+							.hasRootCauseInstanceOf(BindValidationException.class)
+							.hasStackTraceContaining(propertyName + "를 설정해야 합니다.");
+				});
+	}
+
+	private ApplicationContextRunner withAppleCredentials() {
+		return contextRunner.withPropertyValues(
+				"APPLE_LOGIN_ENABLED=true",
+				"APPLE_CLIENT_ID=org.sopt.aepisode.test",
+				"APPLE_TEAM_ID=test-team-id",
+				"APPLE_KEY_ID=test-key-id",
+				"APPLE_PRIVATE_KEY=test-private-key"
+		);
+	}
+}

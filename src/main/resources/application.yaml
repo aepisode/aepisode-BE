@@ -36,6 +36,12 @@ auth:
   nonce-expiration-seconds: 300
   refresh-token-expiration-seconds: 2592000
   refresh-token-retry-window-seconds: 30
+  apple:
+    enabled: ${APPLE_LOGIN_ENABLED:false}
+    client-id: ${APPLE_CLIENT_ID:}
+    team-id: ${APPLE_TEAM_ID:}
+    key-id: ${APPLE_KEY_ID:}
+    private-key: ${APPLE_PRIVATE_KEY:}
 
 management:
   endpoints:
