@@ -252,20 +252,20 @@ class SchemaConstraintTest {
 
 	private long insertOption(long storyId, int optionNo) {
 		return insert("""
-			INSERT INTO story_option (story_id, option_no, action_text, is_desirable, created_at)
-			VALUES (?, ?, '행동', TRUE, now()) RETURNING id""", storyId, optionNo);
+			INSERT INTO story_option (story_id, option_no, action_text, is_desirable, created_at, updated_at)
+			VALUES (?, ?, '행동', TRUE, now(), now()) RETURNING id""", storyId, optionNo);
 	}
 
 	private long insertScene(long storyId, Long optionId, int sequenceNo) {
 		return insert("""
-			INSERT INTO scene (story_id, option_id, sequence_no, narration, created_at)
-			VALUES (?, ?, ?, '본문', now()) RETURNING id""", storyId, optionId, sequenceNo);
+			INSERT INTO scene (story_id, option_id, sequence_no, narration, created_at, updated_at)
+			VALUES (?, ?, ?, '본문', now(), now()) RETURNING id""", storyId, optionId, sequenceNo);
 	}
 
 	private long insertSentence(long sceneId, int sentenceNo, Integer startMs, Integer endMs) {
 		return insert("""
-			INSERT INTO scene_sentence (scene_id, sentence_no, speaker, subtitle, start_ms, end_ms, created_at)
-			VALUES (?, ?, '내레이터', '자막', ?, ?, now()) RETURNING id""", sceneId, sentenceNo, startMs, endMs);
+			INSERT INTO scene_sentence (scene_id, sentence_no, speaker, subtitle, start_ms, end_ms, created_at, updated_at)
+			VALUES (?, ?, '내레이터', '자막', ?, ?, now(), now()) RETURNING id""", sceneId, sentenceNo, startMs, endMs);
 	}
 
 	private long insertProduction(long storyId) {

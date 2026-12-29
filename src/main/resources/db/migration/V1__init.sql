@@ -172,6 +172,7 @@ CREATE TABLE story_option (
     guide_question TEXT,
     guide_activity TEXT,
     created_at     TIMESTAMPTZ NOT NULL,
+    updated_at     TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_story_option PRIMARY KEY (id),
     CONSTRAINT uk_story_option_no UNIQUE (story_id, option_no),
     -- scene과 viewing의 복합 FK가 참조한다.
@@ -191,6 +192,7 @@ CREATE TABLE scene (
     -- 음성 길이. 음성을 만든 뒤에 알 수 있다.
     duration_ms INTEGER,
     created_at  TIMESTAMPTZ NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_scene PRIMARY KEY (id),
     CONSTRAINT uk_scene_sequence UNIQUE (story_id, sequence_no),
     CONSTRAINT fk_scene_story FOREIGN KEY (story_id) REFERENCES story (id),
@@ -216,6 +218,7 @@ CREATE TABLE scene_sentence (
     start_ms    INTEGER,
     end_ms      INTEGER,
     created_at  TIMESTAMPTZ NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_scene_sentence PRIMARY KEY (id),
     CONSTRAINT uk_scene_sentence_no UNIQUE (scene_id, sentence_no),
     CONSTRAINT fk_scene_sentence_scene FOREIGN KEY (scene_id) REFERENCES scene (id),
