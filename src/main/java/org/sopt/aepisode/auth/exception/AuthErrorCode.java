@@ -19,7 +19,8 @@ public enum AuthErrorCode implements ErrorCode {
 	INVALID_LOGIN(HttpStatus.UNAUTHORIZED, "AUTH_401_008", "로그인이 필요합니다."),
 	REFRESH_TOKEN_MISMATCH(HttpStatus.UNAUTHORIZED, "AUTH_401_009", "저장된 리프레시 토큰과 일치하지 않습니다."),
 	EXPIRED_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "AUTH_401_010", "리프레시 토큰이 만료되었습니다."),
-	REFRESH_TOKEN_NOT_FOUND(HttpStatus.UNAUTHORIZED, "AUTH_401_011", "저장된 리프레시 토큰이 존재하지 않습니다.");
+	REFRESH_TOKEN_NOT_FOUND(HttpStatus.UNAUTHORIZED, "AUTH_401_011", "저장된 리프레시 토큰이 존재하지 않습니다."),
+	SOCIAL_LOGIN_SERVER_ERROR(HttpStatus.BAD_GATEWAY, "AUTH_502_001", "소셜 로그인 서버와 연결하지 못했습니다.");
 
 	private final HttpStatus httpStatus;
 	private final String code;

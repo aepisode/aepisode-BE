@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
+import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
@@ -15,6 +16,7 @@ import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.global.exception.BusinessException;
+import org.sopt.aepisode.global.exception.CommonErrorCode;
 import org.sopt.aepisode.guardian.dto.GuardianLoginResult;
 import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.stereotype.Service;
@@ -32,6 +34,29 @@ public class AuthSessionService {
 	private final AccessTokenService accessTokenService;
 	private final RefreshTokenService refreshTokenService;
 	private final GuardianService guardianService;
+	private final List<SocialTokenVerifier> socialTokenVerifiers;
+
+	public VerifiedSocialUser verifySocialToken(SocialProvider provider, String identityToken) {
+		// Apple은 인가 코드 교환 및 외부 RT 저장이 연결되기 전에는 자체 세션을 발급하지 않는다.
+		if (provider == null || provider == SocialProvider.APPLE || identityToken == null || identityToken.isBlank()) {
+			throw new BusinessException(CommonErrorCode.INVALID_INPUT);
+		}
+
+		List<SocialTokenVerifier> verifiers = socialTokenVerifiers.stream()
+				.filter(verifier -> verifier.provider() == provider)
+				.toList();
+		if (verifiers.isEmpty()) {
+			throw new BusinessException(CommonErrorCode.INVALID_INPUT);
+		}
+		if (verifiers.size() > 1) {
+			throw new IllegalStateException("동일한 소셜 로그인 제공자의 검증기가 중복 등록되었습니다.");
+		}
+		VerifiedSocialUser verifiedUser = verifiers.getFirst().verify(identityToken);
+		if (verifiedUser == null || verifiedUser.provider() != provider) {
+			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
+		return verifiedUser;
+	}
 
 	@Transactional
 	public SocialLoginResult login(VerifiedSocialUser verifiedUser) {

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -22,9 +23,14 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
 import org.sopt.aepisode.auth.config.JwtConfig;
 import org.sopt.aepisode.auth.config.SecurityConfig;
+import org.sopt.aepisode.auth.domain.SocialProvider;
+import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.LogoutRequest;
+import org.sopt.aepisode.auth.dto.SocialLoginRequest;
+import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.exception.RefreshTokenReuseException;
@@ -32,6 +38,7 @@ import org.sopt.aepisode.auth.service.AccessTokenService;
 import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.sopt.aepisode.global.exception.BusinessException;
+import org.sopt.aepisode.global.exception.CommonErrorCode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -49,6 +56,11 @@ import org.springframework.test.web.servlet.ResultActions;
 @ActiveProfiles("test")
 class AuthControllerTest {
 
+	private static final String LOGIN_PATH = "/api/v1/auth/social/login";
+	private static final String IDENTITY_TOKEN = "test-identity-token";
+	private static final String LOGIN_BODY = """
+			{"provider":"GOOGLE","identityToken":"%s"}
+			""".formatted(IDENTITY_TOKEN);
 	private static final String REFRESH_PATH = "/api/v1/auth/token/refresh";
 	private static final String LOGOUT_PATH = "/api/v1/auth/logout";
 	private static final Long GUARDIAN_ID = 1L;
@@ -80,6 +92,126 @@ class AuthControllerTest {
 		new SecureRandom().nextBytes(key);
 		String secret = Base64.getEncoder().encodeToString(key);
 		registry.add("jwt.secret", () -> secret);
+	}
+
+	@Test
+	void Access_Token_없이_소셜_로그인을_요청하면_검증_이후_로그인_결과를_반환한다() throws Exception {
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.GOOGLE, "test-subject");
+		when(authSessionService.verifySocialToken(SocialProvider.GOOGLE, IDENTITY_TOKEN)).thenReturn(user);
+		when(authSessionService.login(user)).thenReturn(new SocialLoginResult("new-access-token", "new-refresh-token", true));
+
+		assertSuccess(mockMvc.perform(post(LOGIN_PATH)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(LOGIN_BODY)))
+				.andExpect(jsonPath("$.data.isNewUser").value(true))
+				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
+
+		InOrder order = inOrder(authSessionService);
+		order.verify(authSessionService).verifySocialToken(SocialProvider.GOOGLE, IDENTITY_TOKEN);
+		order.verify(authSessionService).login(user);
+		verifyNoMoreInteractions(authSessionService);
+		verifyNoInteractions(tokenReissueService);
+	}
+
+	@Test
+	void 유효하지_않은_Access_Token이_헤더에_있어도_소셜_로그인을_요청할_수_있다() throws Exception {
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.GOOGLE, "test-subject");
+		when(authSessionService.verifySocialToken(SocialProvider.GOOGLE, IDENTITY_TOKEN)).thenReturn(user);
+		when(authSessionService.login(user)).thenReturn(new SocialLoginResult("new-access-token", "new-refresh-token", false));
+
+		assertSuccess(mockMvc.perform(post(LOGIN_PATH)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer invalid-access-token")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(LOGIN_BODY)))
+				.andExpect(jsonPath("$.data.isNewUser").value(false));
+		verify(authSessionService).verifySocialToken(SocialProvider.GOOGLE, IDENTITY_TOKEN);
+		verify(authSessionService).login(user);
+		verifyNoMoreInteractions(authSessionService);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"{}",
+			"{\"identityToken\":\"test-identity-token\"}",
+			"{\"provider\":\"KAKAO\",\"identityToken\":\"test-identity-token\"}",
+			"{\"provider\":\"GOOGLE\",\"identityToken\":\" \"}",
+			"{\"provider\":\"GOOGLE\",\"identityToken\":null}",
+			"{\"provider\":\"APPLE\",\"identityToken\":\"test-identity-token\"}",
+			"{\"provider\":\"APPLE\",\"identityToken\":\"test-identity-token\",\"authorizationCode\":\" \"}"
+	})
+	void 소셜_로그인_필수_값이_누락되거나_유효하지_않으면_400을_반환한다(String body) throws Exception {
+		mockMvc.perform(post(LOGIN_PATH).contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("COMMON_400_002"))
+				.andExpect(jsonPath("$.error.message").value("입력값이 올바르지 않습니다."))
+				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+		verifyNoInteractions(authSessionService, tokenReissueService);
+	}
+
+	@Test
+	void 아직_지원하지_않는_소셜_제공자로_요청하면_400을_반환한다() throws Exception {
+		when(authSessionService.verifySocialToken(SocialProvider.APPLE, IDENTITY_TOKEN))
+				.thenThrow(new BusinessException(CommonErrorCode.INVALID_INPUT));
+
+		mockMvc.perform(post(LOGIN_PATH).contentType(MediaType.APPLICATION_JSON).content("""
+				{"provider":"APPLE","identityToken":"test-identity-token","authorizationCode":"test-code"}
+				"""))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("COMMON_400_002"))
+				.andExpect(jsonPath("$.error.message").value("입력값이 올바르지 않습니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+		verify(authSessionService).verifySocialToken(SocialProvider.APPLE, IDENTITY_TOKEN);
+		verifyNoMoreInteractions(authSessionService);
+	}
+
+	@Test
+	void 소셜_토큰_검증에_실패하면_401을_반환하고_로그인하지_않는다() throws Exception {
+		when(authSessionService.verifySocialToken(SocialProvider.GOOGLE, IDENTITY_TOKEN))
+				.thenThrow(new BusinessException(AuthErrorCode.INVALID_CREDENTIALS));
+
+		mockMvc.perform(post(LOGIN_PATH).contentType(MediaType.APPLICATION_JSON).content(LOGIN_BODY))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_004"))
+				.andExpect(jsonPath("$.error.message").value("인증 정보가 올바르지 않습니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+		verify(authSessionService).verifySocialToken(SocialProvider.GOOGLE, IDENTITY_TOKEN);
+		verifyNoMoreInteractions(authSessionService);
+	}
+
+	@Test
+	void 소셜_로그인_제공자_서버에_장애가_발생하면_502를_반환한다() throws Exception {
+		when(authSessionService.verifySocialToken(SocialProvider.GOOGLE, IDENTITY_TOKEN))
+				.thenThrow(new BusinessException(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR));
+
+		mockMvc.perform(post(LOGIN_PATH).contentType(MediaType.APPLICATION_JSON).content(LOGIN_BODY))
+				.andExpect(status().isBadGateway())
+				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("AUTH_502_001"))
+				.andExpect(jsonPath("$.error.message").value("소셜 로그인 서버와 연결하지 못했습니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+		verify(authSessionService).verifySocialToken(SocialProvider.GOOGLE, IDENTITY_TOKEN);
+		verifyNoMoreInteractions(authSessionService);
+	}
+
+	@Test
+	void 소셜_로그인_POST_외에는_AT_인증이_유지된다() throws Exception {
+		mockMvc.perform(get(LOGIN_PATH)).andExpect(status().isUnauthorized());
+		verifyNoInteractions(authSessionService, tokenReissueService);
+	}
+
+	@Test
+	void 소셜_로그인_요청을_문자열로_변환하면_토큰과_인가_코드_원문을_노출하지_않는다() {
+		assertThat(new SocialLoginRequest(SocialProvider.APPLE, IDENTITY_TOKEN, "test-authorization-code").toString())
+				.doesNotContain(IDENTITY_TOKEN, "test-authorization-code");
 	}
 
 	@Test

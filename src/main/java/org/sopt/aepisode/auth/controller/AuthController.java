@@ -3,7 +3,10 @@ package org.sopt.aepisode.auth.controller;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.LogoutRequest;
+import org.sopt.aepisode.auth.dto.SocialLoginRequest;
+import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.dto.TokenReissueRequest;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
@@ -25,6 +28,12 @@ public class AuthController {
 
 	private final TokenReissueService tokenReissueService;
 	private final AuthSessionService authSessionService;
+
+	@PostMapping("/social/login")
+	public BaseResponse<SocialLoginResult> login(@Valid @RequestBody SocialLoginRequest request) {
+		VerifiedSocialUser verifiedUser = authSessionService.verifySocialToken(request.provider(), request.identityToken());
+		return BaseResponse.success(authSessionService.login(verifiedUser));
+	}
 
 	@PostMapping("/token/refresh")
 	public BaseResponse<TokenPair> reissue(@Valid @RequestBody TokenReissueRequest request) {
