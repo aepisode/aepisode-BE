@@ -12,9 +12,11 @@ import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -96,7 +98,7 @@ class JwtConfigTest {
 	}
 
 	@Test
-	void 허용_시간_오차를_넘겨_만료된_JWT는_검증에_실패한다() {
+	void 다른_검증_오류_없이_허용_시간_오차를_넘겨_만료된_JWT는_만료_코드로_검증에_실패한다() {
 		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
 				.run(context -> {
 					Instant now = Instant.now();
@@ -107,9 +109,46 @@ class JwtConfigTest {
 					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
 
 					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
-							.isInstanceOf(JwtValidationException.class)
-							.hasMessageContaining("Jwt expired at");
+							.isInstanceOfSatisfying(JwtValidationException.class, exception ->
+									assertThat(exception.getErrors()).extracting(OAuth2Error::getErrorCode)
+											.containsExactly(AuthErrorCode.TOKEN_EXPIRED.getCode()));
 				});
+	}
+
+	@Test
+	void 만료_시각이_지나도_허용_시간_오차_이내인_JWT는_검증에_성공한다() {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					Instant now = Instant.now();
+					JwtClaimsSet claims = validClaims()
+							.issuedAt(now.minusSeconds(180))
+							.expiresAt(now.minusSeconds(30))
+							.build();
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+					Jwt decoded = context.getBean(JwtDecoder.class).decode(token.getTokenValue());
+
+					assertThat(decoded.getSubject()).isEqualTo("123");
+				});
+	}
+
+	@Test
+	void 만료되어도_발급자가_다른_JWT는_만료_코드로_분류하지_않는다() {
+		Instant now = Instant.now();
+		assertNotExpiredError(validClaims()
+				.issuer("other-issuer")
+				.issuedAt(now.minusSeconds(180))
+				.expiresAt(now.minusSeconds(120))
+				.build());
+	}
+
+	@Test
+	void 만료되어도_유효_시작_시각이_허용_오차를_넘겨_미래인_JWT는_만료_코드로_분류하지_않는다() {
+		Instant now = Instant.now();
+		assertNotExpiredError(validClaims()
+				.issuedAt(now.minusSeconds(180))
+				.expiresAt(now.minusSeconds(120))
+				.notBefore(now.plusSeconds(120))
+				.build());
 	}
 
 	@ParameterizedTest
@@ -324,6 +363,18 @@ class JwtConfigTest {
 
 					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
 							.isInstanceOf(JwtValidationException.class);
+				});
+	}
+
+	private void assertNotExpiredError(JwtClaimsSet claims) {
+		contextRunner.withPropertyValues("jwt.secret=" + generateSecret(32))
+				.run(context -> {
+					Jwt token = encodeToken(context.getBean(JwtEncoder.class), MacAlgorithm.HS256, claims);
+
+					assertThatThrownBy(() -> context.getBean(JwtDecoder.class).decode(token.getTokenValue()))
+							.isInstanceOfSatisfying(JwtValidationException.class, exception ->
+									assertThat(exception.getErrors()).extracting(OAuth2Error::getErrorCode)
+											.doesNotContain(AuthErrorCode.TOKEN_EXPIRED.getCode()));
 				});
 	}
 
