@@ -2,7 +2,7 @@ package org.sopt.aepisode.auth.controller;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
+import org.sopt.aepisode.auth.domain.VerifiedSocialLogin;
 import org.sopt.aepisode.auth.dto.LogoutRequest;
 import org.sopt.aepisode.auth.dto.NonceRequest;
 import org.sopt.aepisode.auth.dto.NonceResponse;
@@ -35,10 +35,10 @@ public class AuthController {
 
 	@PostMapping("/social/login")
 	public BaseResponse<SocialLoginResult> login(@Valid @RequestBody SocialLoginRequest request) {
-		VerifiedSocialUser verifiedUser = authSessionService.verifySocialToken(
-				request.provider(), request.identityToken(), request.nonce()
+		VerifiedSocialLogin verifiedLogin = authSessionService.verifySocialLogin(
+				request.provider(), request.identityToken(), request.authorizationCode(), request.nonce()
 		);
-		return BaseResponse.success(authSessionService.login(verifiedUser, request.nonce()));
+		return BaseResponse.success(authSessionService.login(verifiedLogin));
 	}
 
 	@PostMapping("/token/refresh")

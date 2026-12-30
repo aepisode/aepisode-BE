@@ -28,6 +28,7 @@ import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
 import org.sopt.aepisode.auth.domain.SocialCredential;
 import org.sopt.aepisode.auth.domain.SocialProvider;
+import org.sopt.aepisode.auth.domain.VerifiedSocialLogin;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
@@ -198,6 +199,10 @@ class AuthSessionServiceIntegrationTest {
 		assertThat(guardian.getCreatedAt()).isNotNull();
 		assertThat(guardian.getUpdatedAt()).isNotNull();
 		assertThat(first.refreshToken()).isNotEqualTo(second.refreshToken());
+		assertThat(socialCredentialRepository.findAllByGuardianId(guardianId)).hasSize(1);
+		assertThat(appleRefreshTokenCipher.decrypt(
+				socialCredentialRepository.findByGuardianIdAndProvider(guardianId, SocialProvider.APPLE)
+						.orElseThrow().getEncryptedRefreshToken())).isEqualTo("test-apple-refresh-token");
 	}
 
 	@Test
@@ -213,6 +218,8 @@ class AuthSessionServiceIntegrationTest {
 		assertThat(google.isNewUser()).isTrue();
 		assertThat(apple.isNewUser()).isTrue();
 		assertThat(findGuardianId(google)).isNotEqualTo(findGuardianId(apple));
+		assertThat(socialCredentialRepository.findAllByGuardianId(findGuardianId(google))).isEmpty();
+		assertThat(socialCredentialRepository.findAllByGuardianId(findGuardianId(apple))).hasSize(1);
 	}
 
 	@Test
@@ -256,7 +263,8 @@ class AuthSessionServiceIntegrationTest {
 				.thenThrow(new JwtEncodingException("Access Token 발급 실패"));
 
 		try {
-			assertThatThrownBy(() -> authSessionService.login(new VerifiedSocialUser(SocialProvider.GOOGLE, subject), nonce))
+			assertThatThrownBy(() -> authSessionService.login(new VerifiedSocialLogin(
+					new VerifiedSocialUser(SocialProvider.GOOGLE, subject), nonce, null)))
 					.isInstanceOf(JwtEncodingException.class);
 
 			assertThat(jdbc.queryForObject("SELECT count(*) FROM guardian WHERE provider = 'GOOGLE' AND subject = ?",
@@ -267,6 +275,34 @@ class AuthSessionServiceIntegrationTest {
 			assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(sessionId.getValue(), RefreshTokenStatus.ACTIVE))
 					.isEmpty();
 			nonceService.validateIssuedNonce(SocialProvider.GOOGLE, nonce);
+		} finally {
+			deleteNonce(nonce);
+		}
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void Apple_로그인의_자체_토큰_발급에_실패하면_외부_RT_저장도_함께_롤백된다() throws Exception {
+		String subject = UUID.randomUUID().toString();
+		String nonce = nonceService.issueNonce(SocialProvider.APPLE);
+		VerifiedSocialLogin login = new VerifiedSocialLogin(
+				new VerifiedSocialUser(SocialProvider.APPLE, subject), nonce, "test-apple-refresh-token");
+		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
+				.thenThrow(new JwtEncodingException("Access Token 발급 실패"));
+
+		try {
+			assertThatThrownBy(() -> authSessionService.login(login)).isInstanceOf(JwtEncodingException.class);
+
+			ArgumentCaptor<Long> guardianId = ArgumentCaptor.forClass(Long.class);
+			ArgumentCaptor<UUID> sessionId = ArgumentCaptor.forClass(UUID.class);
+			verify(accessTokenService).issueAccessToken(guardianId.capture(), sessionId.capture());
+			assertThat(guardianRepository.findById(guardianId.getValue())).isEmpty();
+			assertThat(socialCredentialRepository.findByGuardianIdAndProvider(guardianId.getValue(), SocialProvider.APPLE))
+					.isEmpty();
+			assertThat(authSessionRepository.findById(sessionId.getValue())).isEmpty();
+			assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(sessionId.getValue(), RefreshTokenStatus.ACTIVE))
+					.isEmpty();
+			nonceService.validateIssuedNonce(SocialProvider.APPLE, nonce);
 		} finally {
 			deleteNonce(nonce);
 		}
@@ -520,7 +556,8 @@ class AuthSessionServiceIntegrationTest {
 	}
 
 	private SocialLoginResult loginWithFreshNonce(VerifiedSocialUser user) {
-		return authSessionService.login(user, nonceService.issueNonce(user.provider()));
+		String providerRefreshToken = user.provider() == SocialProvider.APPLE ? "test-apple-refresh-token" : null;
+		return authSessionService.login(new VerifiedSocialLogin(user, nonceService.issueNonce(user.provider()), providerRefreshToken));
 	}
 
 	private void deleteNonce(String nonce) throws Exception {
@@ -534,7 +571,7 @@ class AuthSessionServiceIntegrationTest {
 		if (!start.await(10, TimeUnit.SECONDS)) {
 			throw new IllegalStateException("동시 로그인 테스트 시작 대기 시간 초과");
 		}
-		return authSessionService.login(user, nonce);
+		return authSessionService.login(new VerifiedSocialLogin(user, nonce, null));
 	}
 
 	private boolean tryLoginConcurrently(VerifiedSocialUser user, String nonce, CountDownLatch ready, CountDownLatch start)

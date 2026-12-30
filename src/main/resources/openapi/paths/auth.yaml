@@ -35,6 +35,7 @@ socialLogin:
 
       - 앱은 Nonce 발급 API로 받은 값을 소셜 인증 요청에 포함하고, identityToken과 함께 서버에 보낸다.
       - 서버는 발급된 nonce인지 확인하고 토큰의 서명, 발급자, 대상 앱, 만료 시간, nonce 클레임을 검증한다.
+      - Apple 로그인은 인가 코드를 Apple 토큰으로 교환하고, 연동 해제에 사용할 Apple Refresh Token을 암호화하여 저장한다.
       - 로그인에 성공하면 nonce를 소비하여 다시 사용할 수 없게 한다.
       - 처음 온 사용자면 회원을 만들고 바로 별 1개를 준다. 이미 있으면 기존 회원으로 로그인한다.
       - 로그인한 계정의 이메일을 저장한다. Apple은 첫 로그인 때만 이메일을 주므로 그때 저장한다. Apple의 가려진 이메일도 그대로 저장한다.
@@ -85,7 +86,7 @@ socialLogin:
                     message: 입력값이 올바르지 않습니다.
                     errorMessage: null
       '401':
-        description: 소셜 토큰 검증 실패 또는 유효하지 않은 Nonce(형식 오류, 미발급, 제공자 불일치, 만료, 재사용)
+        description: 소셜 토큰 검증 실패, 유효하지 않은 Apple 인가 코드 또는 유효하지 않은 Nonce(형식 오류, 미발급, 제공자 불일치, 만료, 재사용)
         headers:
           WWW-Authenticate:
             schema:
@@ -285,7 +286,7 @@ schemas:
       authorizationCode:
         type: string
         nullable: true
-        description: Apple만 필수. 탈퇴할 때 Apple 연결을 끊는 데 쓴다
+        description: Apple만 필수. 서버가 Apple Refresh Token으로 교환하는 일회용 인가 코드
         example: c1a2b3...
       nonce:
         type: string

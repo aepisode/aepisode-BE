@@ -11,11 +11,13 @@ import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
 import org.sopt.aepisode.auth.domain.SocialCredential;
 import org.sopt.aepisode.auth.domain.SocialProvider;
+import org.sopt.aepisode.auth.domain.VerifiedSocialLogin;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.infrastructure.apple.AppleRefreshTokenCipher;
+import org.sopt.aepisode.auth.infrastructure.apple.AppleTokenClient;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.auth.repository.SocialCredentialRepository;
@@ -43,10 +45,16 @@ public class AuthSessionService {
 	private final NonceService nonceService;
 	private final SocialCredentialRepository socialCredentialRepository;
 	private final Optional<AppleRefreshTokenCipher> appleRefreshTokenCipher;
+	private final Optional<AppleTokenClient> appleTokenClient;
 
-	public VerifiedSocialUser verifySocialToken(SocialProvider provider, String identityToken, String nonce) {
-		// Apple은 인가 코드 교환 및 외부 RT 저장이 연결되기 전에는 자체 세션을 발급하지 않는다.
-		if (provider == null || provider == SocialProvider.APPLE || identityToken == null || identityToken.isBlank()) {
+	public VerifiedSocialLogin verifySocialLogin(
+			SocialProvider provider, String identityToken, String authorizationCode, String nonce
+	) {
+		if (provider == null || identityToken == null || identityToken.isBlank()) {
+			throw new BusinessException(CommonErrorCode.INVALID_INPUT);
+		}
+		if (provider == SocialProvider.APPLE && (authorizationCode == null || authorizationCode.isBlank()
+				|| appleTokenClient.isEmpty() || appleRefreshTokenCipher.isEmpty())) {
 			throw new BusinessException(CommonErrorCode.INVALID_INPUT);
 		}
 
@@ -64,19 +72,38 @@ public class AuthSessionService {
 		if (verifiedUser == null || verifiedUser.provider() != provider) {
 			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
-		return verifiedUser;
+		String providerRefreshToken = null;
+		if (provider == SocialProvider.APPLE) {
+			// Apple 외부 호출은 DB 트랜잭션을 시작하기 전에 완료한다.
+			providerRefreshToken = appleTokenClient.orElseThrow()
+					.exchangeAuthorizationCode(authorizationCode, verifiedUser, nonce);
+			if (providerRefreshToken == null || providerRefreshToken.isBlank()) {
+				throw new BusinessException(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR);
+			}
+		}
+		return new VerifiedSocialLogin(verifiedUser, nonce, providerRefreshToken);
 	}
 
 	@Transactional
-	public SocialLoginResult login(VerifiedSocialUser verifiedUser, String nonce) {
-		if (verifiedUser == null) {
+	public SocialLoginResult login(VerifiedSocialLogin verifiedLogin) {
+		if (verifiedLogin == null || verifiedLogin.user() == null) {
+			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
+		VerifiedSocialUser verifiedUser = verifiedLogin.user();
+		String providerRefreshToken = verifiedLogin.providerRefreshToken();
+		if (verifiedUser.provider() == SocialProvider.APPLE
+				&& (providerRefreshToken == null || providerRefreshToken.isBlank())) {
 			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
 		// 토큰 검증 이후 소비하며, 회원 등록이나 세션 발급이 실패하면 소비도 함께 롤백한다.
-		nonceService.consumeNonce(verifiedUser.provider(), nonce);
+		nonceService.consumeNonce(verifiedUser.provider(), verifiedLogin.nonce());
 		GuardianLoginResult guardian = guardianService.findOrRegisterForLogin(
 				verifiedUser.provider().name(), verifiedUser.subject(), verifiedUser.loginEmail()
 		).orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_CREDENTIALS));
+		// 보호자 행 잠금을 확보한 상태에서 외부 RT를 저장하고 자체 세션까지 같은 트랜잭션에서 발급한다.
+		if (verifiedUser.provider() == SocialProvider.APPLE) {
+			saveAppleRefreshToken(guardian.guardianId(), providerRefreshToken);
+		}
 		TokenPair tokens = createSession(guardian.guardianId());
 		return new SocialLoginResult(tokens.accessToken(), tokens.refreshToken(), guardian.isNewUser());
 	}
