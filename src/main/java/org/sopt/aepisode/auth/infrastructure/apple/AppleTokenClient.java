@@ -20,6 +20,7 @@ import tools.jackson.databind.JsonNode;
 public class AppleTokenClient {
 
 	private static final String TOKEN_URI = "https://appleid.apple.com/auth/token";
+	private static final String REVOKE_URI = "https://appleid.apple.com/auth/revoke";
 
 	private final String clientId;
 	private final AppleClientSecretGenerator clientSecretGenerator;
@@ -44,26 +45,14 @@ public class AppleTokenClient {
 			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
 
-		// RestTemplate의 요청 본문 로그에 인가 코드와 Client Secret이 노출되지 않도록 한다.
-		MultiValueMap<String, String> form = new LinkedMultiValueMap<>() {
-			@Override
-			public String toString() {
-				return "AppleTokenRequest[redacted]";
-			}
-		};
-		form.add("client_id", clientId);
-		form.add("client_secret", clientSecretGenerator.generate());
+		MultiValueMap<String, String> form = createAuthenticatedForm();
 		form.add("code", authorizationCode);
 		form.add("grant_type", "authorization_code");
-
-		HttpHeaders headers = new HttpHeaders();
-		headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
-		HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(form, headers);
 
 		ResponseEntity<JsonNode> response;
 		try {
 			// Authorization Code는 일회용이므로 응답이 실패하더라도 같은 코드로 자동 재시도하지 않는다.
-			response = restOperations.postForEntity(TOKEN_URI, request, JsonNode.class);
+			response = restOperations.postForEntity(TOKEN_URI, createFormRequest(form), JsonNode.class);
 		} catch (RestClientResponseException exception) {
 			throw new BusinessException(isInvalidGrant(exception)
 					? AuthErrorCode.INVALID_CREDENTIALS : AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR);
@@ -85,6 +74,47 @@ public class AppleTokenClient {
 			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
 		return refreshToken;
+	}
+
+	public void revokeRefreshToken(String refreshToken) {
+		if (!StringUtils.hasText(refreshToken)) {
+			throw new IllegalArgumentException("Apple Refresh Token이 필요합니다.");
+		}
+
+		MultiValueMap<String, String> form = createAuthenticatedForm();
+		form.add("token", refreshToken);
+		form.add("token_type_hint", "refresh_token");
+
+		ResponseEntity<Void> response;
+		try {
+			response = restOperations.postForEntity(REVOKE_URI, createFormRequest(form), Void.class);
+		} catch (RestClientException exception) {
+			throw new BusinessException(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR);
+		}
+
+		// Apple은 이미 폐기된 토큰도 200으로 응답한다. 그 외 응답은 폐기 완료로 처리하지 않는다.
+		if (response.getStatusCode().value() != HttpStatus.OK.value()) {
+			throw new BusinessException(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR);
+		}
+	}
+
+	private MultiValueMap<String, String> createAuthenticatedForm() {
+		// RestTemplate의 요청 본문 로그에 인가 코드, 토큰 및 Client Secret이 노출되지 않도록 한다.
+		MultiValueMap<String, String> form = new LinkedMultiValueMap<>() {
+			@Override
+			public String toString() {
+				return "AppleTokenRequest[redacted]";
+			}
+		};
+		form.add("client_id", clientId);
+		form.add("client_secret", clientSecretGenerator.generate());
+		return form;
+	}
+
+	private HttpEntity<MultiValueMap<String, String>> createFormRequest(MultiValueMap<String, String> form) {
+		HttpHeaders headers = new HttpHeaders();
+		headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+		return new HttpEntity<>(form, headers);
 	}
 
 	private boolean isInvalidGrant(RestClientResponseException exception) {

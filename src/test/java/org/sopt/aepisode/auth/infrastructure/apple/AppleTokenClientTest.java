@@ -41,11 +41,13 @@ import org.springframework.web.client.RestTemplate;
 class AppleTokenClientTest {
 
 	private static final String TOKEN_URI = "https://appleid.apple.com/auth/token";
+	private static final String REVOKE_URI = "https://appleid.apple.com/auth/revoke";
 	private static final String CLIENT_ID = "org.sopt.aepisode.test";
 	private static final String CLIENT_SECRET = "test-client-secret";
 	private static final String AUTHORIZATION_CODE = "test-code+with&special=characters";
 	private static final String IDENTITY_TOKEN = "exchanged-identity-token";
 	private static final String REFRESH_TOKEN = "test-apple-refresh-token";
+	private static final String REFRESH_TOKEN_TO_REVOKE = "test-refresh-token+with&special=characters";
 	private static final String NONCE = "A".repeat(43);
 	private static final VerifiedSocialUser VERIFIED_USER = new VerifiedSocialUser(
 			SocialProvider.APPLE, "apple-user-id", "parent@example.com"
@@ -199,6 +201,63 @@ class AppleTokenClientTest {
 		verifyNoInteractions(identityTokenVerifier);
 	}
 
+	@Test
+	void Apple_Refresh_Token_폐기_요청이_200으로_응답하면_성공한다() {
+		expectRevocation(withSuccess());
+
+		tokenClient.revokeRefreshToken(REFRESH_TOKEN_TO_REVOKE);
+
+		verify(clientSecretGenerator).generate();
+		verifyNoInteractions(identityTokenVerifier);
+	}
+
+	@Test
+	void 동일한_Apple_Refresh_Token의_재폐기_요청이_200으로_응답하면_성공한다() {
+		expectRevocation(withSuccess());
+		expectRevocation(withSuccess());
+
+		tokenClient.revokeRefreshToken(REFRESH_TOKEN_TO_REVOKE);
+		tokenClient.revokeRefreshToken(REFRESH_TOKEN_TO_REVOKE);
+
+		verifyNoInteractions(identityTokenVerifier);
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = {" "})
+	void 폐기할_Apple_Refresh_Token이_비어_있으면_외부_요청을_하지_않는다(String refreshToken) {
+		assertThatThrownBy(() -> tokenClient.revokeRefreshToken(refreshToken))
+				.isInstanceOf(IllegalArgumentException.class)
+				.hasMessage("Apple Refresh Token이 필요합니다.");
+
+		verifyNoInteractions(clientSecretGenerator, identityTokenVerifier);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"invalid_client", "invalid_grant", "invalid_request"})
+	void Apple이_토큰_폐기_오류를_반환하면_폐기_완료로_처리하지_않는다(String error) {
+		expectRevocation(withBadRequest().body("{\"error\":\"" + error + "\"}").contentType(MediaType.APPLICATION_JSON));
+
+		assertRevocationFailure();
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = HttpStatus.class, names = {
+			"NO_CONTENT", "TEMPORARY_REDIRECT", "UNAUTHORIZED", "TOO_MANY_REQUESTS", "INTERNAL_SERVER_ERROR", "SERVICE_UNAVAILABLE"
+	})
+	void Apple_토큰_폐기_응답이_200이_아니면_폐기_완료로_처리하지_않는다(HttpStatus status) {
+		expectRevocation(withStatus(status));
+
+		assertRevocationFailure();
+	}
+
+	@Test
+	void Apple_토큰_폐기_응답_시간을_초과하면_자동_재시도하지_않고_실패한다() {
+		expectRevocation(withException(new SocketTimeoutException()));
+
+		assertRevocationFailure();
+	}
+
 	private String exchange() {
 		return tokenClient.exchangeAuthorizationCode(AUTHORIZATION_CODE, VERIFIED_USER, NONCE);
 	}
@@ -229,5 +288,28 @@ class AppleTokenClientTest {
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_FORM_URLENCODED))
 				.andExpect(content().formData(expectedForm))
 				.andRespond(response);
+	}
+
+	private void expectRevocation(ResponseCreator response) {
+		when(clientSecretGenerator.generate()).thenReturn(CLIENT_SECRET);
+		MultiValueMap<String, String> expectedForm = new LinkedMultiValueMap<>();
+		expectedForm.add("client_id", CLIENT_ID);
+		expectedForm.add("client_secret", CLIENT_SECRET);
+		expectedForm.add("token", REFRESH_TOKEN_TO_REVOKE);
+		expectedForm.add("token_type_hint", "refresh_token");
+		server.expect(requestTo(REVOKE_URI))
+				.andExpect(method(HttpMethod.POST))
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_FORM_URLENCODED))
+				.andExpect(content().formData(expectedForm))
+				.andRespond(response);
+	}
+
+	private void assertRevocationFailure() {
+		assertThatThrownBy(() -> tokenClient.revokeRefreshToken(REFRESH_TOKEN_TO_REVOKE))
+				.isInstanceOfSatisfying(BusinessException.class, exception -> {
+					assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR);
+					assertThat(exception.getCause()).isNull();
+				});
+		verifyNoInteractions(identityTokenVerifier);
 	}
 }
