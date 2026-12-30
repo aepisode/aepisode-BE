@@ -9,3 +9,7 @@ spring:
 
 jwt:
   secret: dGVzdC1vbmx5LWtleS1mb3ItYWVwaXNvZGUtYXV0aCE=
+
+auth:
+  google:
+    client-ids: test-google-client-id

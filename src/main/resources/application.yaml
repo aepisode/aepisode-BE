@@ -36,6 +36,8 @@ auth:
   nonce-expiration-seconds: 300
   refresh-token-expiration-seconds: 2592000
   refresh-token-retry-window-seconds: 30
+  google:
+    client-ids: ${GOOGLE_CLIENT_IDS}
 
 management:
   endpoints:
