@@ -10,3 +10,20 @@ resource "aws_s3_bucket_public_access_block" "uploads" {
   block_public_policy     = true
   restrict_public_buckets = true
 }
+
+resource "aws_iam_role_policy" "app_server_uploads" {
+  name = "${var.project}-uploads-put-object"
+  role = aws_iam_role.app_server.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "PutUploadObjects"
+        Effect   = "Allow"
+        Action   = "s3:PutObject"
+        Resource = "${aws_s3_bucket.uploads.arn}/uploads/*"
+      }
+    ]
+  })
+}
