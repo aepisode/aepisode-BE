@@ -3,6 +3,7 @@ package org.sopt.aepisode.auth.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -47,6 +48,7 @@ class AuthSessionServiceTest {
 	private static final UUID SESSION_ID = UUID.randomUUID();
 	private static final long EXPIRATION_SECONDS = 2592000;
 	private static final String ACCESS_TOKEN = "test-access-token";
+	private static final String NONCE = "A".repeat(43);
 
 	@Mock
 	private AuthSessionRepository authSessionRepository;
@@ -66,6 +68,9 @@ class AuthSessionServiceTest {
 	@Mock
 	private SocialTokenVerifier appleVerifier;
 
+	@Mock
+	private NonceService nonceService;
+
 	private final RefreshTokenService refreshTokenService = new RefreshTokenService(EXPIRATION_SECONDS);
 
 	private AuthSessionService authSessionService;
@@ -74,7 +79,7 @@ class AuthSessionServiceTest {
 	void setUp() {
 		authSessionService = new AuthSessionService(
 				authSessionRepository, refreshTokenRepository, accessTokenService, refreshTokenService, guardianService,
-				List.of(googleVerifier, appleVerifier)
+				List.of(googleVerifier, appleVerifier), nonceService
 		);
 	}
 
@@ -83,13 +88,16 @@ class AuthSessionServiceTest {
 		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.GOOGLE, "test-subject");
 		when(googleVerifier.provider()).thenReturn(SocialProvider.GOOGLE);
 		when(appleVerifier.provider()).thenReturn(SocialProvider.APPLE);
-		when(googleVerifier.verify("test-identity-token")).thenReturn(user);
+		when(googleVerifier.verify("test-identity-token", NONCE)).thenReturn(user);
 
-		assertThat(authSessionService.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token"))
+		assertThat(authSessionService.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token", NONCE))
 				.isEqualTo(user);
 
-		verify(googleVerifier).verify("test-identity-token");
-		verify(appleVerifier, never()).verify(any());
+		InOrder order = inOrder(nonceService, googleVerifier);
+		order.verify(nonceService).validateIssuedNonce(SocialProvider.GOOGLE, NONCE);
+		order.verify(googleVerifier).verify("test-identity-token", NONCE);
+		verify(nonceService, never()).consumeNonce(any(), any());
+		verify(appleVerifier, never()).verify(any(), any());
 		verifyNoInteractions(guardianService, authSessionRepository, refreshTokenRepository, accessTokenService);
 	}
 
@@ -97,10 +105,10 @@ class AuthSessionServiceTest {
 	void 지원하는_검증기가_없으면_인증을_진행하지_않는다() {
 		AuthSessionService service = new AuthSessionService(
 				authSessionRepository, refreshTokenRepository, accessTokenService, refreshTokenService, guardianService,
-				List.of()
+				List.of(), nonceService
 		);
 
-		assertThatThrownBy(() -> service.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token"))
+		assertThatThrownBy(() -> service.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token", NONCE))
 				.isInstanceOfSatisfying(BusinessException.class,
 						exception -> assertThat(exception.getErrorCode()).isEqualTo(CommonErrorCode.INVALID_INPUT));
 		verifyNoInteractions(guardianService, authSessionRepository, refreshTokenRepository, accessTokenService);
@@ -111,10 +119,40 @@ class AuthSessionServiceTest {
 		when(googleVerifier.provider()).thenReturn(SocialProvider.GOOGLE);
 		when(appleVerifier.provider()).thenReturn(SocialProvider.GOOGLE);
 
-		assertThatThrownBy(() -> authSessionService.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token"))
+		assertThatThrownBy(() -> authSessionService.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token", NONCE))
 				.isInstanceOf(IllegalStateException.class);
-		verify(googleVerifier, never()).verify(any());
-		verify(appleVerifier, never()).verify(any());
+		verify(googleVerifier, never()).verify(any(), any());
+		verify(appleVerifier, never()).verify(any(), any());
+		verifyNoInteractions(guardianService, authSessionRepository, refreshTokenRepository, accessTokenService);
+	}
+
+	@Test
+	void 발급되지_않았거나_만료된_Nonce이면_소셜_토큰을_검증하지_않는다() {
+		when(googleVerifier.provider()).thenReturn(SocialProvider.GOOGLE);
+		when(appleVerifier.provider()).thenReturn(SocialProvider.APPLE);
+		doThrow(new BusinessException(AuthErrorCode.INVALID_CREDENTIALS))
+				.when(nonceService).validateIssuedNonce(SocialProvider.GOOGLE, NONCE);
+
+		assertThatThrownBy(() -> authSessionService.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token", NONCE))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+		verify(googleVerifier, never()).verify(any(), any());
+		verify(nonceService, never()).consumeNonce(any(), any());
+		verifyNoInteractions(guardianService, authSessionRepository, refreshTokenRepository, accessTokenService);
+	}
+
+	@Test
+	void 소셜_토큰의_Nonce_검증이_실패하면_Nonce를_소비하지_않는다() {
+		when(googleVerifier.provider()).thenReturn(SocialProvider.GOOGLE);
+		when(appleVerifier.provider()).thenReturn(SocialProvider.APPLE);
+		when(googleVerifier.verify("test-identity-token", NONCE))
+				.thenThrow(new BusinessException(AuthErrorCode.INVALID_CREDENTIALS));
+
+		assertThatThrownBy(() -> authSessionService.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token", NONCE))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+		verify(nonceService).validateIssuedNonce(SocialProvider.GOOGLE, NONCE);
+		verify(nonceService, never()).consumeNonce(any(), any());
 		verifyNoInteractions(guardianService, authSessionRepository, refreshTokenRepository, accessTokenService);
 	}
 
@@ -122,11 +160,11 @@ class AuthSessionServiceTest {
 	void 검증된_사용자_정보가_없거나_제공자가_다르면_인증에_실패한다() {
 		when(googleVerifier.provider()).thenReturn(SocialProvider.GOOGLE);
 		when(appleVerifier.provider()).thenReturn(SocialProvider.APPLE);
-		when(googleVerifier.verify("test-identity-token"))
+		when(googleVerifier.verify("test-identity-token", NONCE))
 				.thenReturn(null, new VerifiedSocialUser(SocialProvider.APPLE, "test-subject"));
 
 		for (int attempt = 0; attempt < 2; attempt++) {
-			assertThatThrownBy(() -> authSessionService.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token"))
+			assertThatThrownBy(() -> authSessionService.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token", NONCE))
 					.isInstanceOfSatisfying(BusinessException.class,
 							exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
 		}
@@ -135,7 +173,7 @@ class AuthSessionServiceTest {
 
 	@Test
 	void 애플_인가_코드_교환과_RT_저장_로직이_연결되지_않으면_로그인을_진행하지_않는다() {
-		assertThatThrownBy(() -> authSessionService.verifySocialToken(SocialProvider.APPLE, "test-identity-token"))
+		assertThatThrownBy(() -> authSessionService.verifySocialToken(SocialProvider.APPLE, "test-identity-token", NONCE))
 				.isInstanceOfSatisfying(BusinessException.class,
 						exception -> assertThat(exception.getErrorCode()).isEqualTo(CommonErrorCode.INVALID_INPUT));
 		verifyNoInteractions(googleVerifier, appleVerifier, guardianService, authSessionRepository,
@@ -150,13 +188,14 @@ class AuthSessionServiceTest {
 		stubSessionSave();
 		when(accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID)).thenReturn(ACCESS_TOKEN);
 
-		SocialLoginResult result = authSessionService.login(user);
+		SocialLoginResult result = authSessionService.login(user, NONCE);
 
 		assertThat(result.isNewUser()).isTrue();
 		assertThat(result.accessToken()).isEqualTo(ACCESS_TOKEN);
 		assertThat(result.refreshToken()).isNotBlank();
 		assertThat(result.toString()).doesNotContain(result.accessToken(), result.refreshToken());
-		InOrder order = inOrder(guardianService, authSessionRepository);
+		InOrder order = inOrder(nonceService, guardianService, authSessionRepository);
+		order.verify(nonceService).consumeNonce(SocialProvider.APPLE, NONCE);
 		order.verify(guardianService).findOrRegisterForLogin("APPLE", user.subject(), user.loginEmail());
 		order.verify(authSessionRepository).saveAndFlush(any(AuthSession.class));
 	}
@@ -169,7 +208,7 @@ class AuthSessionServiceTest {
 		stubSessionSave();
 		when(accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID)).thenReturn(ACCESS_TOKEN);
 
-		SocialLoginResult result = authSessionService.login(user);
+		SocialLoginResult result = authSessionService.login(user, NONCE);
 
 		assertThat(result.isNewUser()).isFalse();
 		assertThat(result.accessToken()).isEqualTo(ACCESS_TOKEN);
@@ -181,7 +220,7 @@ class AuthSessionServiceTest {
 		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.GOOGLE, "test-subject");
 		when(guardianService.findOrRegisterForLogin("GOOGLE", user.subject(), null)).thenReturn(Optional.empty());
 
-		assertThatThrownBy(() -> authSessionService.login(user))
+		assertThatThrownBy(() -> authSessionService.login(user, NONCE))
 				.isInstanceOfSatisfying(BusinessException.class,
 						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
 		verifyNoInteractions(authSessionRepository, refreshTokenRepository, accessTokenService);
@@ -189,7 +228,19 @@ class AuthSessionServiceTest {
 
 	@Test
 	void 검증된_소셜_사용자_정보가_없으면_로그인할_수_없다() {
-		assertThatThrownBy(() -> authSessionService.login(null))
+		assertThatThrownBy(() -> authSessionService.login(null, NONCE))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+		verifyNoInteractions(nonceService, guardianService, authSessionRepository, refreshTokenRepository, accessTokenService);
+	}
+
+	@Test
+	void Nonce를_소비할_수_없으면_보호자_등록과_토큰_발급을_진행하지_않는다() {
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.GOOGLE, "test-subject");
+		doThrow(new BusinessException(AuthErrorCode.INVALID_CREDENTIALS))
+				.when(nonceService).consumeNonce(SocialProvider.GOOGLE, NONCE);
+
+		assertThatThrownBy(() -> authSessionService.login(user, NONCE))
 				.isInstanceOfSatisfying(BusinessException.class,
 						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
 		verifyNoInteractions(guardianService, authSessionRepository, refreshTokenRepository, accessTokenService);

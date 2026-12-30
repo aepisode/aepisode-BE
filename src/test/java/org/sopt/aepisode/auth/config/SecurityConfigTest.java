@@ -34,6 +34,7 @@ import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
 import org.sopt.aepisode.auth.service.AccessTokenService;
 import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.AuthenticatedUserService;
+import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.RefreshTokenService;
 import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -96,6 +97,9 @@ class SecurityConfigTest {
 
 	@MockitoBean
 	private GuardianService guardianService;
+
+	@MockitoBean
+	private NonceService nonceService;
 
 	@DynamicPropertySource
 	static void registerJwtSecret(DynamicPropertyRegistry registry) {

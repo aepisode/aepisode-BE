@@ -11,7 +11,9 @@ public record SocialLoginRequest(
 		SocialProvider provider,
 		@NotBlank(message = "소셜 로그인 토큰을 입력해 주세요.")
 		String identityToken,
-		String authorizationCode
+		String authorizationCode,
+		@NotBlank(message = "Nonce를 입력해 주세요.")
+		String nonce
 ) {
 	@JsonIgnore
 	@AssertTrue(message = "Apple 로그인 인가 코드를 입력해 주세요.")

@@ -49,7 +49,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
 @Import({JpaAuditingConfig.class, TokenReissueService.class, AuthSessionService.class, RefreshTokenService.class,
-		GuardianService.class})
+		GuardianService.class, NonceService.class})
 @ActiveProfiles("test")
 class TokenReissueServiceIntegrationTest {
 

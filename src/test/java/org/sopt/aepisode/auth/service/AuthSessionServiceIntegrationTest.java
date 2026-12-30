@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.persistence.EntityManager;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -51,7 +55,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
-@Import({JpaAuditingConfig.class, AuthSessionService.class, RefreshTokenService.class, GuardianService.class})
+@Import({JpaAuditingConfig.class, AuthSessionService.class, RefreshTokenService.class, GuardianService.class,
+		NonceService.class})
 @ActiveProfiles("test")
 class AuthSessionServiceIntegrationTest {
 
@@ -60,6 +65,9 @@ class AuthSessionServiceIntegrationTest {
 
 	@Autowired
 	private RefreshTokenService refreshTokenService;
+
+	@Autowired
+	private NonceService nonceService;
 
 	@Autowired
 	private AuthSessionRepository authSessionRepository;
@@ -89,8 +97,8 @@ class AuthSessionServiceIntegrationTest {
 		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
 				.thenReturn("test-access-token");
 
-		SocialLoginResult first = authSessionService.login(new VerifiedSocialUser(SocialProvider.APPLE, subject, email));
-		SocialLoginResult second = authSessionService.login(new VerifiedSocialUser(SocialProvider.APPLE, subject));
+		SocialLoginResult first = loginWithFreshNonce(new VerifiedSocialUser(SocialProvider.APPLE, subject, email));
+		SocialLoginResult second = loginWithFreshNonce(new VerifiedSocialUser(SocialProvider.APPLE, subject));
 		entityManager.flush();
 		entityManager.clear();
 
@@ -115,8 +123,8 @@ class AuthSessionServiceIntegrationTest {
 		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
 				.thenReturn("test-access-token");
 
-		SocialLoginResult google = authSessionService.login(new VerifiedSocialUser(SocialProvider.GOOGLE, subject, email));
-		SocialLoginResult apple = authSessionService.login(new VerifiedSocialUser(SocialProvider.APPLE, subject, email));
+		SocialLoginResult google = loginWithFreshNonce(new VerifiedSocialUser(SocialProvider.GOOGLE, subject, email));
+		SocialLoginResult apple = loginWithFreshNonce(new VerifiedSocialUser(SocialProvider.APPLE, subject, email));
 
 		assertThat(google.isNewUser()).isTrue();
 		assertThat(apple.isNewUser()).isTrue();
@@ -128,9 +136,9 @@ class AuthSessionServiceIntegrationTest {
 		String subject = UUID.randomUUID().toString();
 		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
 				.thenReturn("test-access-token");
-		SocialLoginResult first = authSessionService.login(new VerifiedSocialUser(SocialProvider.GOOGLE, subject));
+		SocialLoginResult first = loginWithFreshNonce(new VerifiedSocialUser(SocialProvider.GOOGLE, subject));
 
-		SocialLoginResult second = authSessionService.login(
+		SocialLoginResult second = loginWithFreshNonce(
 				new VerifiedSocialUser(SocialProvider.GOOGLE, subject, "test@example.com"));
 		entityManager.flush();
 		entityManager.clear();
@@ -149,7 +157,7 @@ class AuthSessionServiceIntegrationTest {
 				VALUES ('GOOGLE', ?, 'INACTIVE', now(), now()) RETURNING id
 				""", Long.class, subject);
 
-		assertThatThrownBy(() -> authSessionService.login(new VerifiedSocialUser(SocialProvider.GOOGLE, subject)))
+		assertThatThrownBy(() -> loginWithFreshNonce(new VerifiedSocialUser(SocialProvider.GOOGLE, subject)))
 				.isInstanceOfSatisfying(BusinessException.class,
 						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
 		assertThat(authSessionRepository.findAllByGuardianIdAndRevokedAtIsNull(guardianId)).isEmpty();
@@ -157,21 +165,27 @@ class AuthSessionServiceIntegrationTest {
 
 	@Test
 	@Transactional(propagation = Propagation.NOT_SUPPORTED)
-	void 신규_회원의_토큰_발급에_실패하면_보호자_등록도_롤백된다() {
+	void 신규_회원의_토큰_발급에_실패하면_보호자_등록과_Nonce_소비도_롤백된다() throws Exception {
 		String subject = UUID.randomUUID().toString();
+		String nonce = nonceService.issueNonce(SocialProvider.GOOGLE);
 		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
 				.thenThrow(new JwtEncodingException("Access Token 발급 실패"));
 
-		assertThatThrownBy(() -> authSessionService.login(new VerifiedSocialUser(SocialProvider.GOOGLE, subject)))
-				.isInstanceOf(JwtEncodingException.class);
+		try {
+			assertThatThrownBy(() -> authSessionService.login(new VerifiedSocialUser(SocialProvider.GOOGLE, subject), nonce))
+					.isInstanceOf(JwtEncodingException.class);
 
-		assertThat(jdbc.queryForObject("SELECT count(*) FROM guardian WHERE provider = 'GOOGLE' AND subject = ?",
-				Long.class, subject)).isZero();
-		ArgumentCaptor<UUID> sessionId = ArgumentCaptor.forClass(UUID.class);
-		verify(accessTokenService).issueAccessToken(any(Long.class), sessionId.capture());
-		assertThat(authSessionRepository.findById(sessionId.getValue())).isEmpty();
-		assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(sessionId.getValue(), RefreshTokenStatus.ACTIVE))
-				.isEmpty();
+			assertThat(jdbc.queryForObject("SELECT count(*) FROM guardian WHERE provider = 'GOOGLE' AND subject = ?",
+					Long.class, subject)).isZero();
+			ArgumentCaptor<UUID> sessionId = ArgumentCaptor.forClass(UUID.class);
+			verify(accessTokenService).issueAccessToken(any(Long.class), sessionId.capture());
+			assertThat(authSessionRepository.findById(sessionId.getValue())).isEmpty();
+			assertThat(refreshTokenRepository.findAllBySessionIdAndStatus(sessionId.getValue(), RefreshTokenStatus.ACTIVE))
+					.isEmpty();
+			nonceService.validateIssuedNonce(SocialProvider.GOOGLE, nonce);
+		} finally {
+			deleteNonce(nonce);
+		}
 	}
 
 	@Test
@@ -179,14 +193,16 @@ class AuthSessionServiceIntegrationTest {
 	void 동일한_소셜_계정으로_동시에_로그인하면_보호자는_한_명만_등록된다() throws Exception {
 		String subject = UUID.randomUUID().toString();
 		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.GOOGLE, subject);
+		String firstNonce = nonceService.issueNonce(SocialProvider.GOOGLE);
+		String secondNonce = nonceService.issueNonce(SocialProvider.GOOGLE);
 		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
 				.thenReturn("test-access-token");
 		CountDownLatch ready = new CountDownLatch(2);
 		CountDownLatch start = new CountDownLatch(1);
 
 		try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
-			Future<SocialLoginResult> first = executor.submit(() -> loginConcurrently(user, ready, start));
-			Future<SocialLoginResult> second = executor.submit(() -> loginConcurrently(user, ready, start));
+			Future<SocialLoginResult> first = executor.submit(() -> loginConcurrently(user, firstNonce, ready, start));
+			Future<SocialLoginResult> second = executor.submit(() -> loginConcurrently(user, secondNonce, ready, start));
 			assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
 			start.countDown();
 			SocialLoginResult firstResult = first.get(10, TimeUnit.SECONDS);
@@ -198,6 +214,8 @@ class AuthSessionServiceIntegrationTest {
 			assertThat(jdbc.queryForObject("SELECT count(*) FROM guardian WHERE provider = 'GOOGLE' AND subject = ?",
 					Long.class, subject)).isEqualTo(1L);
 		} finally {
+			deleteNonce(firstNonce);
+			deleteNonce(secondNonce);
 			jdbc.update("""
 					DELETE FROM refresh_token WHERE session_id IN (
 					    SELECT s.id FROM auth_session s JOIN guardian g ON g.id = s.guardian_id
@@ -209,6 +227,39 @@ class AuthSessionServiceIntegrationTest {
 					    SELECT id FROM guardian WHERE provider = 'GOOGLE' AND subject = ?
 					)
 					""", subject);
+			jdbc.update("DELETE FROM guardian WHERE provider = 'GOOGLE' AND subject = ?", subject);
+		}
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void 동일한_Nonce로_동시에_로그인하면_한_요청만_세션과_토큰을_발급받는다() throws Exception {
+		String subject = UUID.randomUUID().toString();
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.GOOGLE, subject);
+		String nonce = nonceService.issueNonce(SocialProvider.GOOGLE);
+		when(accessTokenService.issueAccessToken(any(Long.class), any(UUID.class)))
+				.thenReturn("test-access-token");
+		CountDownLatch ready = new CountDownLatch(2);
+		CountDownLatch start = new CountDownLatch(1);
+
+		try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+			Future<Boolean> first = executor.submit(() -> tryLoginConcurrently(user, nonce, ready, start));
+			Future<Boolean> second = executor.submit(() -> tryLoginConcurrently(user, nonce, ready, start));
+			assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+			start.countDown();
+
+			assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder(true, false);
+			verify(accessTokenService, times(1)).issueAccessToken(any(Long.class), any(UUID.class));
+			assertThat(jdbc.queryForObject("""
+					SELECT count(*) FROM auth_session s JOIN guardian g ON g.id = s.guardian_id
+					WHERE g.provider = 'GOOGLE' AND g.subject = ?
+					""", Long.class, subject)).isEqualTo(1L);
+			assertThatThrownBy(() -> nonceService.validateIssuedNonce(SocialProvider.GOOGLE, nonce))
+					.isInstanceOfSatisfying(BusinessException.class,
+							exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+		} finally {
+			deleteNonce(nonce);
 			jdbc.update("DELETE FROM guardian WHERE provider = 'GOOGLE' AND subject = ?", subject);
 		}
 	}
@@ -384,12 +435,32 @@ class AuthSessionServiceIntegrationTest {
 		return authSessionRepository.findById(findToken(result.refreshToken()).getSessionId()).orElseThrow().getGuardianId();
 	}
 
-	private SocialLoginResult loginConcurrently(VerifiedSocialUser user, CountDownLatch ready, CountDownLatch start)
+	private SocialLoginResult loginWithFreshNonce(VerifiedSocialUser user) {
+		return authSessionService.login(user, nonceService.issueNonce(user.provider()));
+	}
+
+	private void deleteNonce(String nonce) throws Exception {
+		byte[] hash = MessageDigest.getInstance("SHA-256").digest(nonce.getBytes(StandardCharsets.UTF_8));
+		jdbc.update("DELETE FROM auth_nonce WHERE nonce_hash = ?", HexFormat.of().formatHex(hash));
+	}
+
+	private SocialLoginResult loginConcurrently(VerifiedSocialUser user, String nonce, CountDownLatch ready, CountDownLatch start)
 			throws InterruptedException {
 		ready.countDown();
 		if (!start.await(10, TimeUnit.SECONDS)) {
 			throw new IllegalStateException("동시 로그인 테스트 시작 대기 시간 초과");
 		}
-		return authSessionService.login(user);
+		return authSessionService.login(user, nonce);
+	}
+
+	private boolean tryLoginConcurrently(VerifiedSocialUser user, String nonce, CountDownLatch ready, CountDownLatch start)
+			throws InterruptedException {
+		try {
+			loginConcurrently(user, nonce, ready, start);
+			return true;
+		} catch (BusinessException exception) {
+			assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS);
+			return false;
+		}
 	}
 }

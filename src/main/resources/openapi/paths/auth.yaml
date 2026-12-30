@@ -33,13 +33,13 @@ socialLogin:
     description: |
       Apple 또는 Google로 로그인한다. 처음이면 회원을 만든다.
 
-      - 앱이 Apple 또는 Google에서 받은 identityToken을 보낸다.
-      - 서버가 토큰의 서명, 발급자, 대상 앱, 만료 시간을 확인한다. Apple은 nonce도 확인한다.
+      - 앱은 Nonce 발급 API로 받은 값을 소셜 인증 요청에 포함하고, identityToken과 함께 서버에 보낸다.
+      - 서버는 발급된 nonce인지 확인하고 토큰의 서명, 발급자, 대상 앱, 만료 시간, nonce 클레임을 검증한다.
+      - 로그인에 성공하면 nonce를 소비하여 다시 사용할 수 없게 한다.
       - 처음 온 사용자면 회원을 만들고 바로 별 1개를 준다. 이미 있으면 기존 회원으로 로그인한다.
       - 로그인한 계정의 이메일을 저장한다. Apple은 첫 로그인 때만 이메일을 주므로 그때 저장한다. Apple의 가려진 이메일도 그대로 저장한다.
       - 액세스 토큰과 리프레시 토큰을 준다. 앱은 onboardingStep을 보고 약관, 이메일, 아이 정보, 홈 중 알맞은 화면으로 이동한다.
 
-      **바뀔 수 있음:** nonce를 언제부터 필수로 받을지는 아직 정하지 않았다.
     security: []
     requestBody:
       required: true
@@ -51,7 +51,7 @@ socialLogin:
             provider: APPLE
             identityToken: eyJraWQiOi...
             authorizationCode: c1a2b3...
-            nonce: n-0S6_WzA2Mj
+            nonce: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     responses:
       '200':
         description: 성공
@@ -91,7 +91,7 @@ socialLogin:
               $ref: ../common.yaml#/schemas/ErrorBody
             examples:
               AUTH_401_004:
-                summary: 소셜 토큰이 잘못됐거나 만료됨
+                summary: 소셜 토큰 또는 Nonce가 잘못됐거나 만료·재사용됨
                 value:
                   success: false
                   data: null
@@ -236,7 +236,7 @@ schemas:
         example: null
   SocialLoginRequest:
     type: object
-    required: [provider, identityToken]
+    required: [provider, identityToken, nonce]
     properties:
       provider:
         type: string
@@ -254,9 +254,10 @@ schemas:
         example: c1a2b3...
       nonce:
         type: string
-        nullable: true
-        description: Apple에서만 쓴다. 토큰 재사용을 막는 값
-        example: n-0S6_WzA2Mj
+        description: Apple과 Google 모두 필수. 서버에서 발급받은 Nonce 원문
+        minLength: 43
+        maxLength: 43
+        example: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
   SocialLoginResponse:
     type: object
     required: [success, data, error]

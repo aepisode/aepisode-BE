@@ -35,8 +35,10 @@ public class AuthController {
 
 	@PostMapping("/social/login")
 	public BaseResponse<SocialLoginResult> login(@Valid @RequestBody SocialLoginRequest request) {
-		VerifiedSocialUser verifiedUser = authSessionService.verifySocialToken(request.provider(), request.identityToken());
-		return BaseResponse.success(authSessionService.login(verifiedUser));
+		VerifiedSocialUser verifiedUser = authSessionService.verifySocialToken(
+				request.provider(), request.identityToken(), request.nonce()
+		);
+		return BaseResponse.success(authSessionService.login(verifiedUser, request.nonce()));
 	}
 
 	@PostMapping("/token/refresh")

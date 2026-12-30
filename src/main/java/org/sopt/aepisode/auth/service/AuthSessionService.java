@@ -35,8 +35,9 @@ public class AuthSessionService {
 	private final RefreshTokenService refreshTokenService;
 	private final GuardianService guardianService;
 	private final List<SocialTokenVerifier> socialTokenVerifiers;
+	private final NonceService nonceService;
 
-	public VerifiedSocialUser verifySocialToken(SocialProvider provider, String identityToken) {
+	public VerifiedSocialUser verifySocialToken(SocialProvider provider, String identityToken, String nonce) {
 		// Apple은 인가 코드 교환 및 외부 RT 저장이 연결되기 전에는 자체 세션을 발급하지 않는다.
 		if (provider == null || provider == SocialProvider.APPLE || identityToken == null || identityToken.isBlank()) {
 			throw new BusinessException(CommonErrorCode.INVALID_INPUT);
@@ -51,7 +52,8 @@ public class AuthSessionService {
 		if (verifiers.size() > 1) {
 			throw new IllegalStateException("동일한 소셜 로그인 제공자의 검증기가 중복 등록되었습니다.");
 		}
-		VerifiedSocialUser verifiedUser = verifiers.getFirst().verify(identityToken);
+		nonceService.validateIssuedNonce(provider, nonce);
+		VerifiedSocialUser verifiedUser = verifiers.getFirst().verify(identityToken, nonce);
 		if (verifiedUser == null || verifiedUser.provider() != provider) {
 			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
@@ -59,10 +61,12 @@ public class AuthSessionService {
 	}
 
 	@Transactional
-	public SocialLoginResult login(VerifiedSocialUser verifiedUser) {
+	public SocialLoginResult login(VerifiedSocialUser verifiedUser, String nonce) {
 		if (verifiedUser == null) {
 			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
+		// 토큰 검증 이후 소비하며, 회원 등록이나 세션 발급이 실패하면 소비도 함께 롤백한다.
+		nonceService.consumeNonce(verifiedUser.provider(), nonce);
 		GuardianLoginResult guardian = guardianService.findOrRegisterForLogin(
 				verifiedUser.provider().name(), verifiedUser.subject(), verifiedUser.loginEmail()
 		).orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_CREDENTIALS));
