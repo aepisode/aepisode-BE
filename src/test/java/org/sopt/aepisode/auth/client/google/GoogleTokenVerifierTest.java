@@ -17,6 +17,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -59,6 +61,7 @@ class GoogleTokenVerifierTest {
 			.withConfiguration(AutoConfigurations.of(PropertyPlaceholderAutoConfiguration.class))
 			.withUserConfiguration(GoogleTokenVerifier.class);
 
+	private volatile int responseStatus;
 	private HttpServer keyServer;
 	private GoogleTokenVerifier verifier;
 
@@ -70,10 +73,11 @@ class GoogleTokenVerifierTest {
 
 	@BeforeEach
 	void startKeyServer() throws IOException {
+		responseStatus = 200;
 		keyServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 		keyServer.createContext("/certs", exchange -> {
 			byte[] body = new JWKSet(googleKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
-			exchange.sendResponseHeaders(200, body.length);
+			exchange.sendResponseHeaders(responseStatus, body.length);
 			exchange.getResponseBody().write(body);
 			exchange.close();
 		});
@@ -205,6 +209,26 @@ class GoogleTokenVerifierTest {
 	}
 
 	@Test
+	void 공개키_서버가_오류를_반환하면_소셜_서버_장애로_구분한다() throws JOSEException {
+		responseStatus = 500;
+
+		assertProviderUnavailable(verifier, validToken());
+	}
+
+	@Test
+	@Timeout(10)
+	void 공개키_서버가_응답하지_않으면_제한_시간_안에_소셜_서버_장애로_응답한다() throws IOException, JOSEException {
+		try (ServerSocket silentServer = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+			GoogleTokenVerifier silentVerifier = createVerifier(silentServer.getLocalPort(), KEY_CACHE_TTL);
+			Instant start = Instant.now();
+
+			assertProviderUnavailable(silentVerifier, validToken());
+
+			assertThat(Duration.between(start, Instant.now())).isLessThan(Duration.ofSeconds(5));
+		}
+	}
+
+	@Test
 	void 클라이언트_ID를_쉼표로_나눠_설정하면_컨텍스트가_시작되고_JwtDecoder_Bean은_추가되지_않는다() {
 		contextRunner.withPropertyValues("auth.google.client-ids=" + CLIENT_ID + ", " + OTHER_CLIENT_ID)
 				.run(context -> {
@@ -234,6 +258,12 @@ class GoogleTokenVerifierTest {
 		assertThatThrownBy(() -> verifier.verify(token, NONCE))
 				.isInstanceOfSatisfying(BusinessException.class, exception ->
 						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+	}
+
+	private static void assertProviderUnavailable(GoogleTokenVerifier target, String token) {
+		assertThatThrownBy(() -> target.verify(token, NONCE))
+				.isInstanceOfSatisfying(BusinessException.class, exception ->
+						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR));
 	}
 
 	private static String validToken() throws JOSEException {
