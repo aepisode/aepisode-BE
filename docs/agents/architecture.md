@@ -30,6 +30,7 @@ org.sopt.aepisode
     ├── controller
     ├── service
     ├── repository
+    ├── client
     ├── domain
     └── dto
 ```
@@ -50,6 +51,7 @@ org.sopt.aepisode
 | `controller` | HTTP 요청 수신 및 응답 반환 |
 | `service` | 비즈니스 로직 및 처리 흐름 관리 |
 | `repository` | 데이터베이스 저장 및 조회 |
+| `client` | 외부 서비스 연동 |
 | `domain` | 도메인 엔티티 및 관련 Enum |
 | `dto` | API 요청 및 응답 객체 |
 | `exception` | 도메인별 `ErrorCode` 구현체와 해당 도메인 전용 예외 |
