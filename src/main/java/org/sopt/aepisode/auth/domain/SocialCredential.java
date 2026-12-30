@@ -25,7 +25,7 @@ public class SocialCredential extends BaseTimeEntity {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	@Column(nullable = false, updatable = false)
+	@Column(updatable = false)
 	private Long guardianId;
 
 	@Enumerated(EnumType.STRING)
