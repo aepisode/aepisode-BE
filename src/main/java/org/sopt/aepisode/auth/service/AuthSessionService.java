@@ -3,23 +3,28 @@ package org.sopt.aepisode.auth.service;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
+import org.sopt.aepisode.auth.domain.SocialCredential;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
+import org.sopt.aepisode.auth.infrastructure.apple.AppleRefreshTokenCipher;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
+import org.sopt.aepisode.auth.repository.SocialCredentialRepository;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.sopt.aepisode.global.exception.CommonErrorCode;
 import org.sopt.aepisode.guardian.dto.GuardianLoginResult;
 import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -36,6 +41,8 @@ public class AuthSessionService {
 	private final GuardianService guardianService;
 	private final List<SocialTokenVerifier> socialTokenVerifiers;
 	private final NonceService nonceService;
+	private final SocialCredentialRepository socialCredentialRepository;
+	private final Optional<AppleRefreshTokenCipher> appleRefreshTokenCipher;
 
 	public VerifiedSocialUser verifySocialToken(SocialProvider provider, String identityToken, String nonce) {
 		// Apple은 인가 코드 교환 및 외부 RT 저장이 연결되기 전에는 자체 세션을 발급하지 않는다.
@@ -72,6 +79,19 @@ public class AuthSessionService {
 		).orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_CREDENTIALS));
 		TokenPair tokens = createSession(guardian.guardianId());
 		return new SocialLoginResult(tokens.accessToken(), tokens.refreshToken(), guardian.isNewUser());
+	}
+
+	@Transactional(propagation = Propagation.MANDATORY)
+	void saveAppleRefreshToken(Long guardianId, String appleRefreshToken) {
+		if (guardianId == null) {
+			throw new IllegalArgumentException("보호자 식별자가 필요합니다.");
+		}
+		AppleRefreshTokenCipher cipher = appleRefreshTokenCipher
+				.orElseThrow(() -> new IllegalStateException("Apple Refresh Token 암호화 설정이 필요합니다."));
+		String encryptedToken = cipher.encrypt(appleRefreshToken);
+		socialCredentialRepository.findByGuardianIdAndProvider(guardianId, SocialProvider.APPLE)
+				.ifPresentOrElse(credential -> credential.replaceAppleRefreshToken(encryptedToken),
+						() -> socialCredentialRepository.save(SocialCredential.activeApple(guardianId, encryptedToken)));
 	}
 
 	@Transactional

@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -26,13 +27,16 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
+import org.sopt.aepisode.auth.domain.SocialCredential;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
+import org.sopt.aepisode.auth.infrastructure.apple.AppleRefreshTokenCipher;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
+import org.sopt.aepisode.auth.repository.SocialCredentialRepository;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.sopt.aepisode.global.exception.CommonErrorCode;
 import org.sopt.aepisode.guardian.dto.GuardianLoginResult;
@@ -71,7 +75,12 @@ class AuthSessionServiceTest {
 	@Mock
 	private NonceService nonceService;
 
+	@Mock
+	private SocialCredentialRepository socialCredentialRepository;
+
 	private final RefreshTokenService refreshTokenService = new RefreshTokenService(EXPIRATION_SECONDS);
+	private final AppleRefreshTokenCipher appleRefreshTokenCipher =
+			new AppleRefreshTokenCipher(Base64.getEncoder().encodeToString(new byte[32]));
 
 	private AuthSessionService authSessionService;
 
@@ -79,7 +88,8 @@ class AuthSessionServiceTest {
 	void setUp() {
 		authSessionService = new AuthSessionService(
 				authSessionRepository, refreshTokenRepository, accessTokenService, refreshTokenService, guardianService,
-				List.of(googleVerifier, appleVerifier), nonceService
+				List.of(googleVerifier, appleVerifier), nonceService, socialCredentialRepository,
+				Optional.of(appleRefreshTokenCipher)
 		);
 	}
 
@@ -105,13 +115,80 @@ class AuthSessionServiceTest {
 	void 지원하는_검증기가_없으면_인증을_진행하지_않는다() {
 		AuthSessionService service = new AuthSessionService(
 				authSessionRepository, refreshTokenRepository, accessTokenService, refreshTokenService, guardianService,
-				List.of(), nonceService
+				List.of(), nonceService, socialCredentialRepository, Optional.empty()
 		);
 
 		assertThatThrownBy(() -> service.verifySocialToken(SocialProvider.GOOGLE, "test-identity-token", NONCE))
 				.isInstanceOfSatisfying(BusinessException.class,
 						exception -> assertThat(exception.getErrorCode()).isEqualTo(CommonErrorCode.INVALID_INPUT));
 		verifyNoInteractions(guardianService, authSessionRepository, refreshTokenRepository, accessTokenService);
+	}
+
+	@Test
+	void 최초_Apple_Refresh_Token을_암호화하여_인증_정보로_저장한다() {
+		String refreshToken = "test-apple-refresh-token";
+		when(socialCredentialRepository.findByGuardianIdAndProvider(GUARDIAN_ID, SocialProvider.APPLE))
+				.thenReturn(Optional.empty());
+
+		authSessionService.saveAppleRefreshToken(GUARDIAN_ID, refreshToken);
+
+		ArgumentCaptor<SocialCredential> captor = ArgumentCaptor.forClass(SocialCredential.class);
+		verify(socialCredentialRepository).save(captor.capture());
+		SocialCredential credential = captor.getValue();
+		assertThat(credential.getGuardianId()).isEqualTo(GUARDIAN_ID);
+		assertThat(credential.getProvider()).isEqualTo(SocialProvider.APPLE);
+		assertThat(credential.getStatus()).isEqualTo("ACTIVE");
+		assertThat(credential.getEncryptedRefreshToken()).doesNotContain(refreshToken);
+		assertThat(appleRefreshTokenCipher.decrypt(credential.getEncryptedRefreshToken())).isEqualTo(refreshToken);
+	}
+
+	@Test
+	void 기존_Apple_인증_정보가_있으면_새로운_암호문으로_갱신한다() {
+		String previousEncryptedToken = appleRefreshTokenCipher.encrypt("previous-apple-refresh-token");
+		SocialCredential credential = SocialCredential.activeApple(GUARDIAN_ID, previousEncryptedToken);
+		when(socialCredentialRepository.findByGuardianIdAndProvider(GUARDIAN_ID, SocialProvider.APPLE))
+				.thenReturn(Optional.of(credential));
+
+		authSessionService.saveAppleRefreshToken(GUARDIAN_ID, "new-apple-refresh-token");
+
+		assertThat(credential.getEncryptedRefreshToken()).isNotEqualTo(previousEncryptedToken);
+		assertThat(appleRefreshTokenCipher.decrypt(credential.getEncryptedRefreshToken()))
+				.isEqualTo("new-apple-refresh-token");
+		verify(socialCredentialRepository, never()).save(any());
+	}
+
+	@Test
+	void Apple_인증_정보가_활성_상태가_아니면_기존_암호문을_변경하지_않는다() {
+		String previousEncryptedToken = appleRefreshTokenCipher.encrypt("previous-apple-refresh-token");
+		SocialCredential credential = new SocialCredential(
+				GUARDIAN_ID, SocialProvider.APPLE, previousEncryptedToken, "INACTIVE"
+		);
+		when(socialCredentialRepository.findByGuardianIdAndProvider(GUARDIAN_ID, SocialProvider.APPLE))
+				.thenReturn(Optional.of(credential));
+
+		assertThatThrownBy(() -> authSessionService.saveAppleRefreshToken(GUARDIAN_ID, "new-apple-refresh-token"))
+				.isInstanceOf(IllegalStateException.class);
+		assertThat(credential.getEncryptedRefreshToken()).isEqualTo(previousEncryptedToken);
+		verify(socialCredentialRepository, never()).save(any());
+	}
+
+	@Test
+	void Apple_Refresh_Token이_비어_있으면_인증_정보를_저장하지_않는다() {
+		assertThatThrownBy(() -> authSessionService.saveAppleRefreshToken(GUARDIAN_ID, " "))
+				.isInstanceOf(IllegalArgumentException.class);
+		verifyNoInteractions(socialCredentialRepository);
+	}
+
+	@Test
+	void Apple_RT_암호화_설정이_없으면_인증_정보를_저장하지_않는다() {
+		AuthSessionService service = new AuthSessionService(
+				authSessionRepository, refreshTokenRepository, accessTokenService, refreshTokenService, guardianService,
+				List.of(), nonceService, socialCredentialRepository, Optional.empty()
+		);
+
+		assertThatThrownBy(() -> service.saveAppleRefreshToken(GUARDIAN_ID, "test-apple-refresh-token"))
+				.isInstanceOf(IllegalStateException.class);
+		verifyNoInteractions(socialCredentialRepository);
 	}
 
 	@Test

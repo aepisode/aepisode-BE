@@ -12,6 +12,7 @@ import jakarta.persistence.EntityManager;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
@@ -25,13 +26,16 @@ import org.mockito.ArgumentCaptor;
 import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.domain.RefreshToken;
 import org.sopt.aepisode.auth.domain.RefreshTokenStatus;
+import org.sopt.aepisode.auth.domain.SocialCredential;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
+import org.sopt.aepisode.auth.infrastructure.apple.AppleRefreshTokenCipher;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
+import org.sopt.aepisode.auth.repository.SocialCredentialRepository;
 import org.sopt.aepisode.global.config.JpaAuditingConfig;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.sopt.aepisode.guardian.domain.Guardian;
@@ -42,11 +46,14 @@ import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.JwtEncodingException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,7 +63,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
 @Import({JpaAuditingConfig.class, AuthSessionService.class, RefreshTokenService.class, GuardianService.class,
-		NonceService.class})
+		NonceService.class, AuthSessionServiceIntegrationTest.AppleCipherTestConfig.class})
 @ActiveProfiles("test")
 class AuthSessionServiceIntegrationTest {
 
@@ -79,6 +86,15 @@ class AuthSessionServiceIntegrationTest {
 	private GuardianRepository guardianRepository;
 
 	@Autowired
+	private GuardianService guardianService;
+
+	@Autowired
+	private SocialCredentialRepository socialCredentialRepository;
+
+	@Autowired
+	private AppleRefreshTokenCipher appleRefreshTokenCipher;
+
+	@Autowired
 	private JdbcTemplate jdbc;
 
 	@Autowired
@@ -89,6 +105,74 @@ class AuthSessionServiceIntegrationTest {
 
 	@MockitoBean
 	private AccessTokenService accessTokenService;
+
+	@Test
+	void Apple_Refresh_Token을_저장하고_갱신하면_동일한_인증_정보에_암호문만_변경된다() {
+		String subject = UUID.randomUUID().toString();
+		Long guardianId = guardianService.findOrRegisterForLogin("APPLE", subject, null).orElseThrow().guardianId();
+		authSessionService.saveAppleRefreshToken(guardianId, "first-apple-refresh-token");
+		entityManager.flush();
+		entityManager.clear();
+
+		SocialCredential first = socialCredentialRepository.findByGuardianIdAndProvider(guardianId, SocialProvider.APPLE)
+				.orElseThrow();
+		Long credentialId = first.getId();
+		String previousEncryptedToken = first.getEncryptedRefreshToken();
+		assertThat(previousEncryptedToken).doesNotContain("first-apple-refresh-token");
+		assertThat(appleRefreshTokenCipher.decrypt(previousEncryptedToken)).isEqualTo("first-apple-refresh-token");
+
+		guardianService.findOrRegisterForLogin("APPLE", subject, null).orElseThrow();
+		authSessionService.saveAppleRefreshToken(guardianId, "second-apple-refresh-token");
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(socialCredentialRepository.findAllByGuardianId(guardianId)).hasSize(1);
+		SocialCredential updated = socialCredentialRepository.findById(credentialId).orElseThrow();
+		assertThat(updated.getStatus()).isEqualTo("ACTIVE");
+		assertThat(updated.getEncryptedRefreshToken()).isNotEqualTo(previousEncryptedToken);
+		assertThat(updated.getEncryptedRefreshToken()).doesNotContain("second-apple-refresh-token");
+		assertThat(appleRefreshTokenCipher.decrypt(updated.getEncryptedRefreshToken())).isEqualTo("second-apple-refresh-token");
+	}
+
+	@Test
+	void 보호자를_삭제해도_보관된_Apple_Refresh_Token을_복호화할_수_있다() {
+		Long guardianId = guardianService.findOrRegisterForLogin("APPLE", UUID.randomUUID().toString(), null)
+				.orElseThrow().guardianId();
+		authSessionService.saveAppleRefreshToken(guardianId, "test-apple-refresh-token");
+		entityManager.flush();
+		Long credentialId = socialCredentialRepository.findByGuardianIdAndProvider(guardianId, SocialProvider.APPLE)
+				.orElseThrow().getId();
+
+		jdbc.update("DELETE FROM guardian WHERE id = ?", guardianId);
+		entityManager.clear();
+
+		SocialCredential retained = socialCredentialRepository.findById(credentialId).orElseThrow();
+		assertThat(retained.getGuardianId()).isNull();
+		assertThat(appleRefreshTokenCipher.decrypt(retained.getEncryptedRefreshToken())).isEqualTo("test-apple-refresh-token");
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void 로그인_트랜잭션이_롤백되면_Apple_인증_정보도_함께_롤백된다() {
+		Long guardianId = new TransactionTemplate(transactionManager).execute(status -> {
+			Long id = guardianService.findOrRegisterForLogin("APPLE", UUID.randomUUID().toString(), null)
+					.orElseThrow().guardianId();
+			authSessionService.saveAppleRefreshToken(id, "test-apple-refresh-token");
+			entityManager.flush();
+			status.setRollbackOnly();
+			return id;
+		});
+
+		assertThat(guardianRepository.findById(guardianId)).isEmpty();
+		assertThat(socialCredentialRepository.findByGuardianIdAndProvider(guardianId, SocialProvider.APPLE)).isEmpty();
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void 로그인_트랜잭션이_없으면_Apple_Refresh_Token을_저장할_수_없다() {
+		assertThatThrownBy(() -> authSessionService.saveAppleRefreshToken(1L, "test-apple-refresh-token"))
+				.isInstanceOf(IllegalTransactionStateException.class);
+	}
 
 	@Test
 	void 처음_로그인하면_보호자를_등록하고_다시_로그인하면_같은_보호자를_사용한다() {
@@ -461,6 +545,15 @@ class AuthSessionServiceIntegrationTest {
 		} catch (BusinessException exception) {
 			assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS);
 			return false;
+		}
+	}
+
+	@TestConfiguration(proxyBeanMethods = false)
+	static class AppleCipherTestConfig {
+
+		@Bean
+		AppleRefreshTokenCipher appleRefreshTokenCipher() {
+			return new AppleRefreshTokenCipher(Base64.getEncoder().encodeToString(new byte[32]));
 		}
 	}
 }

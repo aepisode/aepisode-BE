@@ -23,4 +23,7 @@ public class AppleProperties {
 
 	@NotBlank(message = "APPLE_PRIVATE_KEY를 설정해야 합니다.")
 	private final String privateKey;
+
+	@NotBlank(message = "APPLE_REFRESH_TOKEN_ENCRYPTION_KEY를 설정해야 합니다.")
+	private final String refreshTokenEncryptionKey;
 }

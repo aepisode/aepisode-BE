@@ -13,6 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.infrastructure.apple.AppleClientSecretGenerator;
 import org.sopt.aepisode.auth.infrastructure.apple.AppleIdentityTokenVerifier;
+import org.sopt.aepisode.auth.infrastructure.apple.AppleRefreshTokenCipher;
 import org.sopt.aepisode.auth.infrastructure.apple.AppleTokenClient;
 import org.sopt.aepisode.auth.service.SocialTokenVerifier;
 import org.springframework.boot.context.properties.bind.validation.BindValidationException;
@@ -53,6 +54,7 @@ class AppleConfigTest {
 			assertThat(context).doesNotHaveBean(SocialTokenVerifier.class);
 			assertThat(context).doesNotHaveBean(AppleClientSecretGenerator.class);
 			assertThat(context).doesNotHaveBean(AppleTokenClient.class);
+			assertThat(context).doesNotHaveBean(AppleRefreshTokenCipher.class);
 		});
 	}
 
@@ -66,6 +68,7 @@ class AppleConfigTest {
 					assertThat(context).doesNotHaveBean(SocialTokenVerifier.class);
 					assertThat(context).doesNotHaveBean(AppleClientSecretGenerator.class);
 					assertThat(context).doesNotHaveBean(AppleTokenClient.class);
+					assertThat(context).doesNotHaveBean(AppleRefreshTokenCipher.class);
 				});
 	}
 
@@ -77,6 +80,7 @@ class AppleConfigTest {
 			assertThat(context).hasSingleBean(SocialTokenVerifier.class);
 			assertThat(context).hasSingleBean(AppleClientSecretGenerator.class);
 			assertThat(context).hasSingleBean(AppleTokenClient.class);
+			assertThat(context).hasSingleBean(AppleRefreshTokenCipher.class);
 			assertThat(context.getBean(SocialTokenVerifier.class).provider()).isEqualTo(SocialProvider.APPLE);
 			AppleProperties properties = context.getBean(AppleProperties.class);
 			assertThat(properties.getClientId()).isEqualTo("org.sopt.aepisode.test");
@@ -108,6 +112,16 @@ class AppleConfigTest {
 	}
 
 	@Test
+	void Apple_로그인을_활성화하고_잘못된_RT_암호화_키를_설정하면_컨텍스트_시작에_실패한다() {
+		withAppleCredentials().withPropertyValues("APPLE_REFRESH_TOKEN_ENCRYPTION_KEY=invalid-key")
+				.run(context -> {
+					assertThat(context).hasFailed();
+					assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(IllegalArgumentException.class)
+							.hasStackTraceContaining("APPLE_REFRESH_TOKEN_ENCRYPTION_KEY");
+				});
+	}
+
+	@Test
 	void Apple_로그인을_활성화하고_인증_정보를_설정하지_않으면_컨텍스트_시작에_실패한다() {
 		contextRunner.withPropertyValues("APPLE_LOGIN_ENABLED=true")
 				.run(context -> {
@@ -117,7 +131,8 @@ class AppleConfigTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = {"APPLE_CLIENT_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY"})
+	@ValueSource(strings = {"APPLE_CLIENT_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY",
+			"APPLE_REFRESH_TOKEN_ENCRYPTION_KEY"})
 	void Apple_로그인_필수_정보가_공백이면_컨텍스트_시작에_실패한다(String propertyName) {
 		withAppleCredentials().withPropertyValues(propertyName + "=")
 				.run(context -> {
@@ -134,7 +149,8 @@ class AppleConfigTest {
 				"APPLE_CLIENT_ID=org.sopt.aepisode.test",
 				"APPLE_TEAM_ID=test-team-id",
 				"APPLE_KEY_ID=test-key-id",
-				"APPLE_PRIVATE_KEY=" + testPrivateKey
+				"APPLE_PRIVATE_KEY=" + testPrivateKey,
+				"APPLE_REFRESH_TOKEN_ENCRYPTION_KEY=" + Base64.getEncoder().encodeToString(new byte[32])
 		);
 	}
 }
