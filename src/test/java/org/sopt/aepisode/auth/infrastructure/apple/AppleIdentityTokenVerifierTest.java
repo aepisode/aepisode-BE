@@ -2,11 +2,6 @@ package org.sopt.aepisode.auth.infrastructure.apple;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -16,12 +11,18 @@ import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jose.util.Resource;
+import com.nimbusds.jose.util.ResourceRetriever;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
 import com.nimbusds.jwt.SignedJWT;
+import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.Date;
+import java.util.Deque;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -33,10 +34,6 @@ import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.service.SocialTokenVerifier;
 import org.sopt.aepisode.global.exception.BusinessException;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
-import org.springframework.test.web.client.MockRestServiceServer;
-import org.springframework.web.client.RestTemplate;
 
 class AppleIdentityTokenVerifierTest {
 
@@ -45,13 +42,19 @@ class AppleIdentityTokenVerifierTest {
 	private static final String CLIENT_ID = "org.sopt.aepisode.test";
 	private static final String SUBJECT = "apple-user-id";
 	private static final String NONCE = "A".repeat(43);
+	private static final Duration KEY_CACHE_TTL = Duration.ofHours(1);
+	private static final Duration KEY_REQUEST_INTERVAL = Duration.ofSeconds(30);
 
 	private static RSAKey signingKey;
 	private static RSAKey otherKey;
 
-	private final RestTemplate restTemplate = new RestTemplate();
-	private final MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
-	private final SocialTokenVerifier verifier = new AppleIdentityTokenVerifier(CLIENT_ID, restTemplate);
+	private final Deque<ResourceRetriever> expectedKeyResponses = new ArrayDeque<>();
+	private final ResourceRetriever resourceRetriever = url -> {
+		assertThat(url.toString()).isEqualTo(JWK_SET_URI);
+		assertThat(expectedKeyResponses).isNotEmpty();
+		return expectedKeyResponses.removeFirst().retrieveResource(url);
+	};
+	private SocialTokenVerifier verifier = createVerifier(KEY_CACHE_TTL, KEY_REQUEST_INTERVAL);
 
 	@BeforeAll
 	static void generateKeys() throws JOSEException {
@@ -61,7 +64,7 @@ class AppleIdentityTokenVerifierTest {
 
 	@AfterEach
 	void verifyRequests() {
-		server.verify();
+		assertThat(expectedKeyResponses).isEmpty();
 	}
 
 	@Test
@@ -139,6 +142,52 @@ class AppleIdentityTokenVerifierTest {
 		String unknownKeyToken = sign(validClaims().build(), otherKey, otherKey.getKeyID(), JWSAlgorithm.RS256);
 
 		assertInvalidToken(unknownKeyToken, NONCE);
+	}
+
+	@Test
+	void 알_수_없는_kid로_반복_요청해도_공개키_갱신이_제한되고_기존_정상_Token은_검증된다() throws JOSEException {
+		expectPublicKey(signingKey);
+		expectPublicKey(signingKey);
+		String validToken = sign(validClaims().build());
+		verifier.verify(validToken, NONCE);
+
+		assertInvalidToken(sign(validClaims().build(), otherKey, "unknown-key", JWSAlgorithm.RS256), NONCE);
+		for (int count = 0; count < 5; count++) {
+			String token = sign(validClaims().build(), otherKey, "unknown-key-" + count, JWSAlgorithm.RS256);
+			assertUnavailable(token);
+		}
+
+		assertThat(verifier.verify(validToken, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT));
+	}
+
+	@Test
+	void 공개키_조회_제한_시간이_지나면_교체된_공개키를_조회할_수_있다() throws JOSEException, InterruptedException {
+		Duration requestInterval = Duration.ofMillis(50);
+		verifier = createVerifier(KEY_CACHE_TTL, requestInterval);
+		expectPublicKey(signingKey);
+		expectPublicKey(signingKey);
+		expectPublicKey(otherKey);
+
+		verifier.verify(sign(validClaims().build()), NONCE);
+		assertInvalidToken(sign(validClaims().build(), otherKey, "unknown-key", JWSAlgorithm.RS256), NONCE);
+		Thread.sleep(requestInterval.plusMillis(50));
+
+		String rotatedToken = sign(validClaims().build(), otherKey, otherKey.getKeyID(), JWSAlgorithm.RS256);
+		assertThat(verifier.verify(rotatedToken, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT));
+	}
+
+	@Test
+	void 공개키_캐시가_만료되고_Apple_조회가_실패하면_만료된_키로_인증하지_않는다() throws JOSEException, InterruptedException {
+		Duration cacheTtl = Duration.ofMillis(100);
+		verifier = createVerifier(cacheTtl, Duration.ofMillis(10));
+		expectPublicKey(signingKey);
+		expectKeyFailure(new IOException("Apple public key is unavailable"));
+		String token = sign(validClaims().build());
+
+		verifier.verify(token, NONCE);
+		Thread.sleep(cacheTtl.plusMillis(50));
+
+		assertUnavailable(token);
 	}
 
 	@Test
@@ -261,27 +310,32 @@ class AppleIdentityTokenVerifierTest {
 
 	@Test
 	void Apple_공개키_조회에_실패하면_인증_서비스_이용_불가_예외가_발생한다() throws JOSEException {
-		server.expect(requestTo(JWK_SET_URI))
-				.andExpect(method(HttpMethod.GET))
-				.andRespond(withServerError());
+		expectKeyFailure(new IOException("Apple public key is unavailable"));
 
 		assertUnavailable(sign(validClaims().build()));
 	}
 
 	@Test
+	void Apple_공개키_조회_장애_중_반복_요청도_외부_호출이_제한되고_서비스_이용_불가로_응답한다() throws JOSEException {
+		expectKeyFailure(new IOException("Apple public key is unavailable"));
+		expectKeyFailure(new IOException("Apple public key is unavailable"));
+		String token = sign(validClaims().build());
+
+		for (int count = 0; count < 5; count++) {
+			assertUnavailable(token);
+		}
+	}
+
+	@Test
 	void Apple_공개키_조회_시간을_초과하면_인증_서비스_이용_불가_예외가_발생한다() throws JOSEException {
-		server.expect(requestTo(JWK_SET_URI))
-				.andExpect(method(HttpMethod.GET))
-				.andRespond(withException(new SocketTimeoutException()));
+		expectKeyFailure(new SocketTimeoutException());
 
 		assertUnavailable(sign(validClaims().build()));
 	}
 
 	@Test
 	void Apple_공개키_응답_형식이_잘못되면_인증_서비스_이용_불가_예외가_발생한다() throws JOSEException {
-		server.expect(requestTo(JWK_SET_URI))
-				.andExpect(method(HttpMethod.GET))
-				.andRespond(withSuccess("invalid-jwk-set", MediaType.APPLICATION_JSON));
+		expectedKeyResponses.addLast(url -> new Resource("invalid-jwk-set", "application/json"));
 
 		assertUnavailable(sign(validClaims().build()));
 	}
@@ -317,9 +371,17 @@ class AppleIdentityTokenVerifierTest {
 	}
 
 	private void expectPublicKey(RSAKey key) {
-		server.expect(requestTo(JWK_SET_URI))
-				.andExpect(method(HttpMethod.GET))
-				.andRespond(withSuccess(new JWKSet(key.toPublicJWK()).toString(), MediaType.APPLICATION_JSON));
+		expectedKeyResponses.addLast(url -> new Resource(new JWKSet(key.toPublicJWK()).toString(), "application/json"));
+	}
+
+	private void expectKeyFailure(IOException exception) {
+		expectedKeyResponses.addLast(url -> {
+			throw exception;
+		});
+	}
+
+	private SocialTokenVerifier createVerifier(Duration cacheTtl, Duration requestInterval) {
+		return new AppleIdentityTokenVerifier(CLIENT_ID, resourceRetriever, cacheTtl, requestInterval);
 	}
 
 	private void assertInvalidToken(String token, String nonce) {

@@ -1,6 +1,13 @@
 package org.sopt.aepisode.auth.infrastructure.apple;
 
+import com.nimbusds.jose.jwk.source.JWKSource;
+import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
+import com.nimbusds.jose.proc.SecurityContext;
+import com.nimbusds.jose.util.DefaultResourceRetriever;
+import com.nimbusds.jose.util.ResourceRetriever;
 import com.nimbusds.jwt.SignedJWT;
+import java.net.MalformedURLException;
+import java.net.URI;
 import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
@@ -23,20 +30,32 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.util.StringUtils;
-import org.springframework.web.client.RestOperations;
 
 public class AppleIdentityTokenVerifier implements SocialTokenVerifier {
 
 	private static final String ISSUER = "https://appleid.apple.com";
 	private static final String JWK_SET_URI = ISSUER + "/auth/keys";
 	private static final Duration CLOCK_SKEW = Duration.ofSeconds(60);
+	private static final Duration HTTP_CONNECT_TIMEOUT = Duration.ofSeconds(3);
+	private static final Duration HTTP_READ_TIMEOUT = Duration.ofSeconds(5);
+	private static final Duration KEY_CACHE_TTL = Duration.ofHours(1);
+	private static final Duration KEY_REQUEST_INTERVAL = Duration.ofSeconds(30);
+	private static final Duration KEY_REFRESH_LOCK_TIMEOUT = Duration.ofSeconds(10);
 
 	private final NimbusJwtDecoder decoder;
 
-	public AppleIdentityTokenVerifier(String clientId, RestOperations restOperations) {
-		this.decoder = NimbusJwtDecoder.withJwkSetUri(JWK_SET_URI)
+	public AppleIdentityTokenVerifier(String clientId) {
+		this(clientId, new DefaultResourceRetriever(
+				(int) HTTP_CONNECT_TIMEOUT.toMillis(), (int) HTTP_READ_TIMEOUT.toMillis(),
+				JWKSourceBuilder.DEFAULT_HTTP_SIZE_LIMIT
+		), KEY_CACHE_TTL, KEY_REQUEST_INTERVAL);
+	}
+
+	AppleIdentityTokenVerifier(
+			String clientId, ResourceRetriever resourceRetriever, Duration keyCacheTtl, Duration keyRequestInterval
+	) {
+		this.decoder = NimbusJwtDecoder.withJwkSource(createKeySource(resourceRetriever, keyCacheTtl, keyRequestInterval))
 				.jwsAlgorithm(SignatureAlgorithm.RS256)
-				.restOperations(restOperations)
 				.build();
 
 		JwtTimestampValidator timestampValidator = new JwtTimestampValidator(CLOCK_SKEW);
@@ -59,6 +78,22 @@ public class AppleIdentityTokenVerifier implements SocialTokenVerifier {
 				new JwtClaimValidator<Object>(JwtClaimNames.SUB, this::isValidIdentifier),
 				new JwtClaimValidator<Instant>(JwtClaimNames.IAT, this::isValidIssuedAt)
 		));
+	}
+
+	private static JWKSource<SecurityContext> createKeySource(
+			ResourceRetriever resourceRetriever, Duration keyCacheTtl, Duration keyRequestInterval
+	) {
+		try {
+			// 알 수 없는 kid로 공개키 갱신을 반복 유도해도 외부 호출이 계속 늘어나지 않도록 제한한다.
+			return JWKSourceBuilder.<SecurityContext>create(URI.create(JWK_SET_URI).toURL(), resourceRetriever)
+					.cache(keyCacheTtl.toMillis(), KEY_REFRESH_LOCK_TIMEOUT.toMillis())
+					.refreshAheadCache(false)
+					.rateLimited(keyRequestInterval.toMillis())
+					.outageTolerant(false)
+					.build();
+		} catch (MalformedURLException exception) {
+			throw new IllegalArgumentException("Apple 공개키 주소가 올바르지 않습니다.", exception);
+		}
 	}
 
 	@Override

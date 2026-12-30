@@ -11,7 +11,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestTemplate;
 
 @Configuration(proxyBeanMethods = false)
@@ -33,11 +32,7 @@ public class AppleConfig {
 
 	@Bean
 	public AppleIdentityTokenVerifier appleIdentityTokenVerifier(AppleProperties properties) {
-		SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-		requestFactory.setConnectTimeout(Duration.ofSeconds(3));
-		requestFactory.setReadTimeout(Duration.ofSeconds(5));
-
-		return new AppleIdentityTokenVerifier(properties.getClientId(), new RestTemplate(requestFactory));
+		return new AppleIdentityTokenVerifier(properties.getClientId());
 	}
 
 	@Bean
