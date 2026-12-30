@@ -201,7 +201,7 @@ schemas:
       nonce:
         type: string
         nullable: true
-        description: Apple만 필수. 토큰 재사용을 막는 값
+        description: Apple에서만 쓴다. 토큰 재사용을 막는 값
         example: n-0S6_WzA2Mj
   SocialLoginResponse:
     type: object

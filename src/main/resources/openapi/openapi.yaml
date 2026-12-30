@@ -23,7 +23,7 @@ info:
     | 없는 주소 | 404 | COMMON_404_000 |
     | 서버 오류 | 500 | COMMON_500_000 |
 servers:
-  - url: /
+  - url: ..
     description: 지금 보고 있는 서버
   - url: https://dev-api.aepisod.com
     description: 개발 서버

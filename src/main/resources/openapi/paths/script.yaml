@@ -853,10 +853,11 @@ schemas:
         required: [script, expiresAt]
         properties:
           script:
-            type: object
-            nullable: true
-            allOf:
+            anyOf:
               - $ref: '#/schemas/Script'
+              - type: object
+                nullable: true
+                enum: [null]
             description: 남아 있는 대본. 구조는 대본 조회 API 응답과 같다
           expiresAt:
             type: string
