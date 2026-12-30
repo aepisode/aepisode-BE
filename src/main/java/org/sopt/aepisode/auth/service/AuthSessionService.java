@@ -97,13 +97,11 @@ public class AuthSessionService {
 	}
 
 	@Transactional
-	public void logout(Long guardianId, UUID sessionId, String refreshToken) {
+	public void logout(String refreshToken) {
 		String tokenHash = refreshTokenService.hashRefreshToken(refreshToken);
+		UUID sessionId = refreshTokenRepository.findSessionIdByTokenHash(tokenHash)
+				.orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
 		AuthSession session = authSessionRepository.findForUpdateById(sessionId)
-				.filter(candidate -> candidate.getGuardianId().equals(guardianId))
-				.orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_LOGIN));
-		refreshTokenRepository.findSessionIdByTokenHash(tokenHash)
-				.filter(sessionId::equals)
 				.orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
 
 		session.revoke(Instant.now(), LOGOUT_REASON);

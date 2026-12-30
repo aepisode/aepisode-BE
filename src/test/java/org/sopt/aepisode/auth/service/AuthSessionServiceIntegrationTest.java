@@ -257,7 +257,7 @@ class AuthSessionServiceIntegrationTest {
 				.findSessionIdByTokenHash(refreshTokenService.hashRefreshToken(second.refreshToken())).orElseThrow();
 		entityManager.clear();
 
-		authSessionService.logout(guardianId, firstSessionId, first.refreshToken());
+		authSessionService.logout(first.refreshToken());
 		entityManager.flush();
 		entityManager.clear();
 
@@ -269,6 +269,31 @@ class AuthSessionServiceIntegrationTest {
 				.orElseThrow().getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
 		assertThat(refreshTokenRepository.findByTokenHash(refreshTokenService.hashRefreshToken(second.refreshToken()))
 				.orElseThrow().getStatus()).isEqualTo(RefreshTokenStatus.ACTIVE);
+	}
+
+	@Test
+	void 이미_로그아웃한_RT로_다시_요청해도_기존_폐기_이력을_유지한다() {
+		Long guardianId = insertGuardian();
+		when(accessTokenService.issueAccessToken(eq(guardianId), any(UUID.class))).thenReturn("test-access-token");
+		TokenPair tokens = authSessionService.createSession(guardianId);
+		UUID sessionId = findToken(tokens.refreshToken()).getSessionId();
+		entityManager.clear();
+
+		authSessionService.logout(tokens.refreshToken());
+		entityManager.flush();
+		entityManager.clear();
+		Instant revokedAt = authSessionRepository.findById(sessionId).orElseThrow().getRevokedAt();
+		entityManager.clear();
+
+		authSessionService.logout(tokens.refreshToken());
+		entityManager.flush();
+		entityManager.clear();
+
+		AuthSession session = authSessionRepository.findById(sessionId).orElseThrow();
+		assertThat(session.getRevokedAt()).isEqualTo(revokedAt);
+		assertThat(session.getRevokeReason()).isEqualTo("LOGOUT");
+		assertThat(authSessionService.isActiveSession(sessionId, guardianId)).isFalse();
+		assertThat(findToken(tokens.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
 	}
 
 	@Test
@@ -285,7 +310,7 @@ class AuthSessionServiceIntegrationTest {
 		UUID previousSessionId = findToken(previouslyLoggedOut.refreshToken()).getSessionId();
 		UUID otherSessionId = findToken(other.refreshToken()).getSessionId();
 		entityManager.clear();
-		authSessionService.logout(guardianId, previousSessionId, previouslyLoggedOut.refreshToken());
+		authSessionService.logout(previouslyLoggedOut.refreshToken());
 		entityManager.flush();
 		entityManager.clear();
 		Instant previousRevokedAt = authSessionRepository.findById(previousSessionId).orElseThrow().getRevokedAt();

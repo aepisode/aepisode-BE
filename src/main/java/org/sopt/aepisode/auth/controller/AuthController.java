@@ -1,7 +1,6 @@
 package org.sopt.aepisode.auth.controller;
 
 import jakarta.validation.Valid;
-import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.LogoutRequest;
@@ -9,13 +8,9 @@ import org.sopt.aepisode.auth.dto.SocialLoginRequest;
 import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.dto.TokenReissueRequest;
-import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
-import org.sopt.aepisode.global.exception.BusinessException;
 import org.sopt.aepisode.global.response.BaseResponse;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -41,13 +36,8 @@ public class AuthController {
 	}
 
 	@PostMapping("/logout")
-	public BaseResponse<Void> logout(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody LogoutRequest request) {
-		if (jwt == null) {
-			throw new BusinessException(AuthErrorCode.INVALID_LOGIN);
-		}
-
-		authSessionService.logout(Long.valueOf(jwt.getSubject()), UUID.fromString(jwt.getClaimAsString("sid")),
-				request.refreshToken());
+	public BaseResponse<Void> logout(@Valid @RequestBody LogoutRequest request) {
+		authSessionService.logout(request.refreshToken());
 		return BaseResponse.success();
 	}
 }

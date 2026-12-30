@@ -18,7 +18,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -44,6 +46,11 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -79,6 +86,9 @@ class AuthControllerTest {
 
 	@Autowired
 	private AccessTokenService accessTokenService;
+
+	@Autowired
+	private JwtEncoder jwtEncoder;
 
 	@MockitoBean
 	private TokenReissueService tokenReissueService;
@@ -300,52 +310,64 @@ class AuthControllerTest {
 	}
 
 	@Test
-	void 재발급_POST_외에는_AT_인증이_유지된다() throws Exception {
+	void 재발급과_로그아웃_POST_외에는_AT_인증이_유지된다() throws Exception {
 		mockMvc.perform(get(REFRESH_PATH)).andExpect(status().isUnauthorized());
-		mockMvc.perform(post("/api/v1/auth/logout")
+		mockMvc.perform(get(LOGOUT_PATH)
 				.header(HttpHeaders.AUTHORIZATION, "Bearer invalid-access-token"))
 				.andExpect(status().isUnauthorized());
 		verifyNoInteractions(tokenReissueService, authSessionService);
 	}
 
 	@Test
-	void 유효한_AT와_RT로_로그아웃하면_인증된_세션을_폐기하고_200을_반환한다() throws Exception {
-		String accessToken = stubAuthenticatedSession();
+	void AT_없이_RT로_로그아웃하면_세션을_폐기하고_200을_반환한다() throws Exception {
+		assertLogoutSuccess(mockMvc.perform(post(LOGOUT_PATH)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(LOGOUT_BODY)));
 
-		mockMvc.perform(post(LOGOUT_PATH)
-						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-						.contentType(MediaType.APPLICATION_JSON)
-						.content(LOGOUT_BODY))
-				.andExpect(status().isOk())
-				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-				.andExpect(jsonPath("$.success").value(true))
-				.andExpect(jsonPath("$.data").value(nullValue()))
-				.andExpect(jsonPath("$.error").value(nullValue()))
-				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
-
-		verify(authSessionService).logout(GUARDIAN_ID, SESSION_ID, REFRESH_TOKEN);
+		verify(authSessionService).logout(REFRESH_TOKEN);
+		verifyNoMoreInteractions(authSessionService);
 		verifyNoInteractions(tokenReissueService);
 	}
 
 	@Test
-	void AT_없이_로그아웃을_요청하면_인증에_실패한다() throws Exception {
-		mockMvc.perform(post(LOGOUT_PATH).contentType(MediaType.APPLICATION_JSON).content(LOGOUT_BODY))
-				.andExpect(status().isUnauthorized())
-				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
-				.andExpect(jsonPath("$.success").value(false))
-				.andExpect(jsonPath("$.data").value(nullValue()))
-				.andExpect(jsonPath("$.error.code").value("AUTH_401_008"))
-				.andExpect(jsonPath("$.error.message").value("로그인이 필요합니다."))
-				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
-		verifyNoInteractions(tokenReissueService, authSessionService);
+	void 유효하지_않은_AT가_헤더에_있어도_RT로_로그아웃할_수_있다() throws Exception {
+		assertLogoutSuccess(mockMvc.perform(post(LOGOUT_PATH)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer invalid-access-token")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(LOGOUT_BODY)));
+
+		verify(authSessionService).logout(REFRESH_TOKEN);
+		verifyNoMoreInteractions(authSessionService);
+		verifyNoInteractions(tokenReissueService);
+	}
+
+	@Test
+	void 만료된_AT가_헤더에_있어도_RT로_로그아웃할_수_있다() throws Exception {
+		Instant now = Instant.now();
+		JwtClaimsSet claims = JwtClaimsSet.builder()
+				.issuer("aepisode")
+				.audience(List.of("aepisode-api"))
+				.subject(GUARDIAN_ID.toString())
+				.claim("sid", SESSION_ID.toString())
+				.issuedAt(now.minusSeconds(3600))
+				.expiresAt(now.minusSeconds(1800))
+				.build();
+		JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).type("at+jwt").build();
+		String accessToken = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+
+		assertLogoutSuccess(mockMvc.perform(post(LOGOUT_PATH)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(LOGOUT_BODY)));
+
+		verify(authSessionService).logout(REFRESH_TOKEN);
+		verifyNoMoreInteractions(authSessionService);
+		verifyNoInteractions(tokenReissueService);
 	}
 
 	@Test
 	void 로그아웃_요청의_미디어_타입을_지원하지_않으면_415를_반환한다() throws Exception {
-		String accessToken = stubAuthenticatedSession();
-
 		mockMvc.perform(post(LOGOUT_PATH)
-						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
 						.contentType(MediaType.TEXT_PLAIN)
 						.content(LOGOUT_BODY))
 				.andExpect(status().isUnsupportedMediaType())
@@ -354,18 +376,13 @@ class AuthControllerTest {
 				.andExpect(jsonPath("$.error.code").value("COMMON_415_000"))
 				.andExpect(jsonPath("$.error.message").value("지원하지 않는 미디어 타입입니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
-		verify(authSessionService).isActiveSession(SESSION_ID, GUARDIAN_ID);
-		verifyNoMoreInteractions(authSessionService);
-		verifyNoInteractions(tokenReissueService);
+		verifyNoInteractions(authSessionService, tokenReissueService);
 	}
 
 	@ParameterizedTest
 	@ValueSource(strings = {"{}", "{\"refreshToken\":null}", "{\"refreshToken\":\" \"}"})
-	void 유효한_AT로_RT_없이_로그아웃을_요청하면_400을_반환한다(String body) throws Exception {
-		String accessToken = stubAuthenticatedSession();
-
+	void RT_없이_로그아웃을_요청하면_400을_반환한다(String body) throws Exception {
 		mockMvc.perform(post(LOGOUT_PATH)
-						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(body))
 				.andExpect(status().isBadRequest())
@@ -375,19 +392,15 @@ class AuthControllerTest {
 				.andExpect(jsonPath("$.error.message").value("입력값이 올바르지 않습니다."))
 				.andExpect(jsonPath("$.error.errorMessage").isNotEmpty())
 				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
-		verify(authSessionService).isActiveSession(SESSION_ID, GUARDIAN_ID);
-		verifyNoMoreInteractions(authSessionService);
-		verifyNoInteractions(tokenReissueService);
+		verifyNoInteractions(authSessionService, tokenReissueService);
 	}
 
 	@Test
-	void AT와_같은_세션에_속하지_않는_RT로_로그아웃하면_401을_반환한다() throws Exception {
-		String accessToken = stubAuthenticatedSession();
+	void 유효하지_않은_RT로_로그아웃하면_401을_반환한다() throws Exception {
 		doThrow(new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN))
-				.when(authSessionService).logout(GUARDIAN_ID, SESSION_ID, REFRESH_TOKEN);
+				.when(authSessionService).logout(REFRESH_TOKEN);
 
 		mockMvc.perform(post(LOGOUT_PATH)
-						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(LOGOUT_BODY))
 				.andExpect(status().isUnauthorized())
@@ -397,33 +410,25 @@ class AuthControllerTest {
 				.andExpect(jsonPath("$.error.code").value("AUTH_401_005"))
 				.andExpect(jsonPath("$.error.message").value("재발급 토큰이 유효하지 않습니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+		verify(authSessionService).logout(REFRESH_TOKEN);
+		verifyNoMoreInteractions(authSessionService);
+		verifyNoInteractions(tokenReissueService);
 	}
 
 	@Test
-	void 로그아웃_후_같은_AT로_재요청하면_세션_인증에_실패한다() throws Exception {
+	void 같은_RT로_로그아웃을_반복해도_200을_반환한다() throws Exception {
 		String accessToken = accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID);
-		when(authSessionService.isActiveSession(SESSION_ID, GUARDIAN_ID)).thenReturn(true, false);
 
-		mockMvc.perform(post(LOGOUT_PATH)
-						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-						.contentType(MediaType.APPLICATION_JSON)
-						.content(LOGOUT_BODY))
-				.andExpect(status().isOk());
-		mockMvc.perform(post(LOGOUT_PATH)
-						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-						.contentType(MediaType.APPLICATION_JSON)
-						.content(LOGOUT_BODY))
-				.andExpect(status().isUnauthorized())
-				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
-				.andExpect(jsonPath("$.success").value(false))
-				.andExpect(jsonPath("$.data").value(nullValue()))
-				.andExpect(jsonPath("$.error.code").value("AUTH_401_008"))
-				.andExpect(jsonPath("$.error.message").value("로그인이 필요합니다."))
-				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+		for (int attempt = 0; attempt < 2; attempt++) {
+			assertLogoutSuccess(mockMvc.perform(post(LOGOUT_PATH)
+					.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+					.contentType(MediaType.APPLICATION_JSON)
+					.content(LOGOUT_BODY)));
+		}
 
-		verify(authSessionService, times(2)).isActiveSession(SESSION_ID, GUARDIAN_ID);
-		verify(authSessionService).logout(GUARDIAN_ID, SESSION_ID, REFRESH_TOKEN);
+		verify(authSessionService, times(2)).logout(REFRESH_TOKEN);
 		verifyNoMoreInteractions(authSessionService);
+		verifyNoInteractions(tokenReissueService);
 	}
 
 	@Test
@@ -431,9 +436,13 @@ class AuthControllerTest {
 		assertThat(new LogoutRequest(REFRESH_TOKEN).toString()).doesNotContain(REFRESH_TOKEN);
 	}
 
-	private String stubAuthenticatedSession() {
-		when(authSessionService.isActiveSession(SESSION_ID, GUARDIAN_ID)).thenReturn(true);
-		return accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID);
+	private void assertLogoutSuccess(ResultActions result) throws Exception {
+		result.andExpect(status().isOk())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.success").value(true))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error").value(nullValue()))
+				.andExpect(resultAction -> assertNull(resultAction.getRequest().getSession(false)));
 	}
 
 	private void stubTokenPair() {

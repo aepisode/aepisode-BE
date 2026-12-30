@@ -328,7 +328,7 @@ class TokenReissueServiceIntegrationTest {
 		assertThat(findToken(first.refreshToken()).getStatus()).isEqualTo(RefreshTokenStatus.REVOKED);
 		entityManager.clear();
 
-		authSessionService.logout(fixture.guardianId(), fixture.sessionId(), first.refreshToken());
+		authSessionService.logout(first.refreshToken());
 		entityManager.flush();
 		entityManager.clear();
 
@@ -394,7 +394,7 @@ class TokenReissueServiceIntegrationTest {
 		if (allSessions) {
 			authSessionService.revokeAllSessions(fixture.guardianId());
 		} else {
-			authSessionService.logout(fixture.guardianId(), fixture.sessionId(), fixture.refreshToken());
+			authSessionService.logout(fixture.refreshToken());
 		}
 	}
 
