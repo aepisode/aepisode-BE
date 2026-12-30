@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.KeyUse;
@@ -23,6 +25,8 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Date;
 import java.util.Deque;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -230,6 +234,27 @@ class AppleIdentityTokenVerifierTest {
 		expectPublicKey(signingKey);
 
 		assertInvalidToken(sign(validClaims().audience("other-app").build()), NONCE);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"other-app", CLIENT_ID})
+	void 우리_Client_ID가_포함되어도_Audience가_여러_개인_Token은_검증에_실패한다(String additionalAudience) throws JOSEException {
+		expectPublicKey(signingKey);
+
+		assertInvalidToken(sign(validClaims().audience(List.of(CLIENT_ID, additionalAudience)).build()), NONCE);
+	}
+
+	@Test
+	void Audience가_빈_목록인_Token은_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+
+		Map<String, Object> claims = validClaims().build().toJSONObject();
+		claims.put("aud", List.of());
+		JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(signingKey.getKeyID()).build();
+		JWSObject token = new JWSObject(header, new Payload(claims));
+		token.sign(new RSASSASigner(signingKey));
+
+		assertInvalidToken(token.serialize(), NONCE);
 	}
 
 	@Test

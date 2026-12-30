@@ -11,6 +11,7 @@ import java.net.URI;
 import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
@@ -21,7 +22,6 @@ import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtAudienceValidator;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtException;
@@ -74,7 +74,8 @@ public class AppleIdentityTokenVerifier implements SocialTokenVerifier {
 		decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
 				timestampValidator,
 				new JwtIssuerValidator(ISSUER),
-				new JwtAudienceValidator(clientId),
+				new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,
+						audience -> List.of(clientId).equals(audience)),
 				new JwtClaimValidator<Object>(JwtClaimNames.SUB, this::isValidIdentifier),
 				new JwtClaimValidator<Instant>(JwtClaimNames.IAT, this::isValidIssuedAt)
 		));
