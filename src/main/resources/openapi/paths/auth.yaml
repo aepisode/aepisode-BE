@@ -38,7 +38,9 @@ socialLogin:
       - 로그인에 성공하면 nonce를 소비하여 다시 사용할 수 없게 한다.
       - 처음 온 사용자면 회원을 만들고 바로 별 1개를 준다. 이미 있으면 기존 회원으로 로그인한다.
       - 로그인한 계정의 이메일을 저장한다. Apple은 첫 로그인 때만 이메일을 주므로 그때 저장한다. Apple의 가려진 이메일도 그대로 저장한다.
-      - 액세스 토큰과 리프레시 토큰을 준다. 앱은 onboardingStep을 보고 약관, 이메일, 아이 정보, 홈 중 알맞은 화면으로 이동한다.
+      - 액세스 토큰과 리프레시 토큰을 준다.
+
+      **추후 구현 예정:** 약관 동의, 보호자 이메일, 아이 정보 관련 기능이 구현되면 응답에 onboardingStep을 필수 필드로 추가한다. 앱은 TERMS, GUARDIAN_EMAIL, CHILD, DONE 중 반환된 값에 따라 화면을 이동한다. 현재 응답에는 이 필드가 포함되지 않는다.
 
     security: []
     requestBody:
@@ -65,7 +67,6 @@ socialLogin:
                 accessToken: eyJhbGciOi...
                 refreshToken: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLW9yaWdpbmFsISE
                 isNewUser: true
-                onboardingStep: TERMS
               error: null
       '400':
         description: 지원하지 않는 provider 또는 필수값(provider, identityToken, nonce, Apple의 authorizationCode)이 누락되거나 비어 있는 등 요청 값이 올바르지 않음
@@ -135,6 +136,8 @@ tokenRefresh:
       - 정상 재시도에서는 직전에 발급한 리프레시 토큰을 폐기하고, 세션과 리프레시 토큰의 만료 시각은 연장하지 않는다.
       - 정상 재시도로 인정되지 않는 사용 완료 또는 폐기된 토큰의 재사용이 탐지되면 해당 로그인 세션과 활성 리프레시 토큰을 폐기한다.
       - 401이 오면 앱은 로그인 화면으로 이동한다.
+
+      **추후 구현 예정:** 소셜 로그인과 함께 응답에 onboardingStep을 필수 필드로 추가한다. 현재 응답에는 이 필드가 포함되지 않는다.
     security: []
     requestBody:
       required: true
@@ -157,7 +160,6 @@ tokenRefresh:
               data:
                 accessToken: eyJhbGciOi...
                 refreshToken: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLXJvdGF0ZWQhISE
-                onboardingStep: DONE
               error: null
       '400':
         $ref: ../common.yaml#/responses/InvalidInput
@@ -300,7 +302,7 @@ schemas:
         example: true
       data:
         type: object
-        required: [accessToken, refreshToken, isNewUser, onboardingStep]
+        required: [accessToken, refreshToken, isNewUser]
         properties:
           accessToken:
             type: string
@@ -314,11 +316,6 @@ schemas:
             type: boolean
             description: 이번에 새로 가입했는지
             example: true
-          onboardingStep:
-            type: string
-            enum: [TERMS, GUARDIAN_EMAIL, CHILD, DONE]
-            description: 남은 가입 단계. TERMS(약관 동의), GUARDIAN_EMAIL(보호자 이메일), CHILD(아이 정보), DONE(가입 완료)
-            example: TERMS
       error:
         type: object
         nullable: true
@@ -345,7 +342,7 @@ schemas:
         example: true
       data:
         type: object
-        required: [accessToken, refreshToken, onboardingStep]
+        required: [accessToken, refreshToken]
         properties:
           accessToken:
             type: string
@@ -355,11 +352,6 @@ schemas:
             type: string
             description: 새 리프레시 토큰. 앱은 이 값으로 바꿔 저장한다
             example: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLXJvdGF0ZWQhISE
-          onboardingStep:
-            type: string
-            enum: [TERMS, GUARDIAN_EMAIL, CHILD, DONE]
-            description: 남은 가입 단계. TERMS(약관 동의), GUARDIAN_EMAIL(보호자 이메일), CHILD(아이 정보), DONE(가입 완료)
-            example: DONE
       error:
         type: object
         nullable: true
