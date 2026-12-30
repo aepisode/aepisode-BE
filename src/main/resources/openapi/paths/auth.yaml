@@ -63,12 +63,12 @@ socialLogin:
               success: true
               data:
                 accessToken: eyJhbGciOi...
-                refreshToken: eyJhbGciOi...
+                refreshToken: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLW9yaWdpbmFsISE
                 isNewUser: true
                 onboardingStep: TERMS
               error: null
       '400':
-        description: 요청 값이 올바르지 않음
+        description: 지원하지 않는 provider 또는 필수값(provider, identityToken, nonce, Apple의 authorizationCode)이 누락되거나 비어 있는 등 요청 값이 올바르지 않음
         content:
           application/json:
             schema:
@@ -84,7 +84,12 @@ socialLogin:
                     message: 입력값이 올바르지 않습니다.
                     errorMessage: null
       '401':
-        description: 인증 실패
+        description: 소셜 토큰 검증 실패 또는 유효하지 않은 Nonce(형식 오류, 미발급, 제공자 불일치, 만료, 재사용)
+        headers:
+          WWW-Authenticate:
+            schema:
+              type: string
+              example: Bearer
         content:
           application/json:
             schema:
@@ -126,7 +131,9 @@ tokenRefresh:
 
       - 리프레시 토큰이 저장된 값과 같은지, 만료되지 않았는지 확인한다.
       - 새 액세스 토큰과 새 리프레시 토큰을 주고, 쓴 리프레시 토큰은 폐기한다.
-      - 응답을 못 받아 30초 안에 같은 refreshToken과 requestId로 다시 보내면 새 토큰을 준다. 그 밖에 이미 폐기한 토큰이 다시 오면 도난으로 보고 그 로그인을 끊는다.
+      - 응답을 못 받아 해당 리프레시 토큰의 최초 재발급 요청 처리 시점부터 30초 안에 같은 refreshToken과 requestId로 다시 보내고 후속 리프레시 토큰이 유효하면, 기존 응답을 반환하지 않고 새 토큰 쌍을 발급한다.
+      - 정상 재시도에서는 직전에 발급한 리프레시 토큰을 폐기하고, 세션과 리프레시 토큰의 만료 시각은 연장하지 않는다.
+      - 정상 재시도로 인정되지 않는 사용 완료 또는 폐기된 토큰의 재사용이 탐지되면 해당 로그인 세션과 활성 리프레시 토큰을 폐기한다.
       - 401이 오면 앱은 로그인 화면으로 이동한다.
     security: []
     requestBody:
@@ -136,7 +143,7 @@ tokenRefresh:
           schema:
             $ref: '#/schemas/RefreshTokenRequest'
           example:
-            refreshToken: eyJhbGciOi...
+            refreshToken: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLW9yaWdpbmFsISE
             requestId: 7f3c1a52-0c1e-4f0a-9a55-1f6f0a2f7d11
     responses:
       '200':
@@ -149,13 +156,18 @@ tokenRefresh:
               success: true
               data:
                 accessToken: eyJhbGciOi...
-                refreshToken: eyJhbGciOi...
+                refreshToken: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLXJvdGF0ZWQhISE
                 onboardingStep: DONE
               error: null
       '400':
         $ref: ../common.yaml#/responses/InvalidInput
       '401':
         description: 인증 실패
+        headers:
+          WWW-Authenticate:
+            schema:
+              type: string
+              example: Bearer
         content:
           application/json:
             schema:
@@ -179,9 +191,11 @@ logout:
     description: |
       이 기기의 로그인을 끊는다.
 
-      - 보낸 리프레시 토큰을 폐기한다.
-      - 이미 폐기된 토큰이어도 성공으로 답한다.
+      - 액세스 토큰 없이 리프레시 토큰만으로 로그아웃할 수 있다.
+      - 리프레시 토큰에 연결된 로그인 세션과 해당 세션의 활성 리프레시 토큰을 폐기한다. 이 세션의 액세스 토큰도 더 이상 사용할 수 없다.
+      - 이미 종료된 세션의 리프레시 토큰이어도 저장된 세션과 토큰을 찾을 수 있으면 성공으로 답한다.
       - 동화와 아이 정보는 지우지 않는다.
+    security: []
     requestBody:
       required: true
       content:
@@ -189,7 +203,7 @@ logout:
           schema:
             $ref: '#/schemas/LogoutRequest'
           example:
-            refreshToken: eyJhbGciOi...
+            refreshToken: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLW9yaWdpbmFsISE
     responses:
       '200':
         description: 성공
@@ -204,7 +218,26 @@ logout:
       '400':
         $ref: ../common.yaml#/responses/InvalidInput
       '401':
-        $ref: ../common.yaml#/responses/Unauthorized
+        description: 리프레시 토큰이 잘못됐거나 연결된 로그인 세션을 찾을 수 없음
+        headers:
+          WWW-Authenticate:
+            schema:
+              type: string
+              example: Bearer
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              AUTH_401_005:
+                summary: 유효하지 않은 리프레시 토큰
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: AUTH_401_005
+                    message: 재발급 토큰이 유효하지 않습니다.
+                    errorMessage: null
 
 schemas:
   NonceRequest:
@@ -275,8 +308,8 @@ schemas:
             example: eyJhbGciOi...
           refreshToken:
             type: string
-            description: 액세스 토큰을 다시 받는 토큰
-            example: eyJhbGciOi...
+            description: 액세스 토큰을 다시 받는 43자리 Opaque Token
+            example: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLW9yaWdpbmFsISE
           isNewUser:
             type: boolean
             description: 이번에 새로 가입했는지
@@ -296,8 +329,8 @@ schemas:
     properties:
       refreshToken:
         type: string
-        description: 가지고 있던 리프레시 토큰
-        example: eyJhbGciOi...
+        description: 가지고 있던 리프레시 토큰(43자리 Opaque Token)
+        example: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLW9yaWdpbmFsISE
       requestId:
         type: string
         format: uuid
@@ -321,7 +354,7 @@ schemas:
           refreshToken:
             type: string
             description: 새 리프레시 토큰. 앱은 이 값으로 바꿔 저장한다
-            example: eyJhbGciOi...
+            example: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLXJvdGF0ZWQhISE
           onboardingStep:
             type: string
             enum: [TERMS, GUARDIAN_EMAIL, CHILD, DONE]
@@ -337,8 +370,8 @@ schemas:
     properties:
       refreshToken:
         type: string
-        description: 폐기할 리프레시 토큰
-        example: eyJhbGciOi...
+        description: 종료할 로그인 세션의 리프레시 토큰(43자리 Opaque Token)
+        example: ZXhhbXBsZS1yZWZyZXNoLXRva2VuLW9yaWdpbmFsISE
   LogoutResponse:
     type: object
     required: [success, data, error]
