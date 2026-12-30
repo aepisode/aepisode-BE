@@ -19,6 +19,8 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -77,7 +79,7 @@ class GoogleTokenVerifierTest {
 	}
 
 	@BeforeEach
-	void startKeyServer() throws IOException {
+	void startKeyServer() throws IOException, URISyntaxException {
 		servedKey = googleKey;
 		responseStatus = 200;
 		keyServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -281,7 +283,7 @@ class GoogleTokenVerifierTest {
 
 	@Test
 	@Timeout(10)
-	void 공개키_서버가_응답하지_않으면_제한_시간_안에_소셜_서버_장애로_응답한다() throws IOException, JOSEException {
+	void 공개키_서버가_응답하지_않으면_제한_시간_안에_소셜_서버_장애로_응답한다() throws Exception {
 		try (ServerSocket silentServer = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
 			GoogleTokenVerifier silentVerifier = createVerifier(silentServer.getLocalPort(), KEY_CACHE_TTL, KEY_REQUEST_INTERVAL);
 			Instant start = Instant.now();
@@ -362,13 +364,16 @@ class GoogleTokenVerifierTest {
 		return Date.from(Instant.now().plusSeconds(seconds));
 	}
 
-	private static GoogleTokenVerifier createVerifier(int port, Duration keyCacheTtl, Duration keyRequestInterval) {
+	private static GoogleTokenVerifier createVerifier(
+			int port, Duration keyCacheTtl, Duration keyRequestInterval
+	) throws URISyntaxException {
 		return new GoogleTokenVerifier(
 				List.of(CLIENT_ID, OTHER_CLIENT_ID), keyUri(port), keyCacheTtl, keyRequestInterval
 		);
 	}
 
-	private static String keyUri(int port) {
-		return "http://" + InetAddress.getLoopbackAddress().getHostAddress() + ":" + port + "/certs";
+	private static String keyUri(int port) throws URISyntaxException {
+		String host = InetAddress.getLoopbackAddress().getHostAddress();
+		return new URI("http", null, host, port, "/certs", null, null).toString();
 	}
 }

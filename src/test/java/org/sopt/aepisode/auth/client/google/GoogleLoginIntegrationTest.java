@@ -20,6 +20,8 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -56,7 +58,7 @@ class GoogleLoginIntegrationTest {
 	private MockMvc mockMvc;
 
 	// 실제 Google 대신 테스트용 공개키 서버를 바라보는 검증기로 바꾼다.
-	static GoogleTokenVerifier googleTokenVerifier() throws IOException, JOSEException {
+	static GoogleTokenVerifier googleTokenVerifier() throws IOException, JOSEException, URISyntaxException {
 		googleKey = new RSAKeyGenerator(2048).keyID("google-key").generate();
 		keyServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 		keyServer.createContext("/certs", exchange -> {
@@ -66,8 +68,8 @@ class GoogleLoginIntegrationTest {
 			exchange.close();
 		});
 		keyServer.start();
-		String keyUri = "http://" + InetAddress.getLoopbackAddress().getHostAddress()
-				+ ":" + keyServer.getAddress().getPort() + "/certs";
+		String host = InetAddress.getLoopbackAddress().getHostAddress();
+		String keyUri = new URI("http", null, host, keyServer.getAddress().getPort(), "/certs", null, null).toString();
 		return new GoogleTokenVerifier(List.of(CLIENT_ID), keyUri, Duration.ofHours(1), Duration.ofSeconds(30));
 	}
 
