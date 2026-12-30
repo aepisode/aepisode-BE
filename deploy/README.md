@@ -215,6 +215,9 @@ LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-
 - `env/*.env.example`에는 변수 이름만 추가하고, 실제 값은 레포에 올리지 않습니다.
 - 값이 없으면 앱이 켜지지 않아 배포가 실패합니다. (기존 버전은 유지)
 - JWT 연동 코드 머지 전 `openssl rand -base64 32`로 개발·운영 환경별 키를 따로 생성하고 각 환경 변수 파일의 `JWT_SECRET`에 설정합니다. 운영 Blue-Green 컨테이너는 동일한 운영 키를 사용해야 하며, 일반 배포마다 키를 변경하면 기존 JWT의 서명 검증에 실패합니다.
+- Apple 로그인은 기본 비활성화 상태이며, 활성화 시 `APPLE_LOGIN_ENABLED=true`와 예시 파일의 Apple 인증 정보를 설정합니다. `APPLE_PRIVATE_KEY`에는 PEM 형식의 개인 키를 넣고, `APPLE_REFRESH_TOKEN_ENCRYPTION_KEY`에는 `openssl rand -base64 32`로 환경별로 따로 생성한 키를 설정합니다. 암호화 키를 임의로 변경하면 저장된 Apple Refresh Token을 복호화할 수 없으므로 배포마다 재생성하지 않습니다.
+- `APPLE_CLIENT_ID`에는 iOS 앱의 Bundle ID를 설정하고, `APPLE_PRIVATE_KEY`에는 `.p8` 파일의 실제 PEM 내용을 줄바꿈을 `\n`으로 바꾼 한 줄의 값으로 설정합니다. 예: `APPLE_PRIVATE_KEY='-----BEGIN PRIVATE KEY-----\n<개인 키 본문>\n-----END PRIVATE KEY-----'`.
+- 기존 CD는 서버의 환경 변수 파일을 보존하고 Docker Compose의 `env_file`로 읽으므로 Apple 인증 정보를 GitHub Secrets에 추가할 필요가 없습니다. 먼저 dev에서 연동을 확인하고 운영 배포 승인 전에 prod 값을 설정합니다.
 
 ## 🔐 HTTPS
 

@@ -21,6 +21,8 @@ import org.sopt.aepisode.global.entity.BaseTimeEntity;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class SocialCredential extends BaseTimeEntity {
 
+	private static final String ACTIVE_STATUS = "ACTIVE";
+
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
@@ -53,5 +55,16 @@ public class SocialCredential extends BaseTimeEntity {
 		this.provider = Objects.requireNonNull(provider);
 		this.encryptedRefreshToken = Objects.requireNonNull(encryptedRefreshToken);
 		this.status = Objects.requireNonNull(status);
+	}
+
+	public static SocialCredential activeApple(Long guardianId, String encryptedRefreshToken) {
+		return new SocialCredential(guardianId, SocialProvider.APPLE, encryptedRefreshToken, ACTIVE_STATUS);
+	}
+
+	public void replaceAppleRefreshToken(String encryptedRefreshToken) {
+		if (provider != SocialProvider.APPLE || guardianId == null || !ACTIVE_STATUS.equals(status)) {
+			throw new IllegalStateException("활성 Apple 인증 정보만 갱신할 수 있습니다.");
+		}
+		this.encryptedRefreshToken = Objects.requireNonNull(encryptedRefreshToken);
 	}
 }
