@@ -134,10 +134,15 @@ class AuthSessionServiceTest {
 	@Test
 	void 최초_Apple_Refresh_Token을_암호화하여_인증_정보로_저장한다() {
 		String refreshToken = "test-apple-refresh-token";
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.APPLE, "test-subject");
+		when(guardianService.findOrRegisterForLogin("APPLE", user.subject(), null))
+				.thenReturn(Optional.of(new GuardianLoginResult(GUARDIAN_ID, true)));
 		when(socialCredentialRepository.findByGuardianIdAndProvider(GUARDIAN_ID, SocialProvider.APPLE))
 				.thenReturn(Optional.empty());
+		stubSessionSave();
+		when(accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID)).thenReturn(ACCESS_TOKEN);
 
-		authSessionService.saveAppleRefreshToken(GUARDIAN_ID, refreshToken);
+		authSessionService.login(new VerifiedSocialLogin(user, NONCE, refreshToken));
 
 		ArgumentCaptor<SocialCredential> captor = ArgumentCaptor.forClass(SocialCredential.class);
 		verify(socialCredentialRepository).save(captor.capture());
@@ -153,10 +158,15 @@ class AuthSessionServiceTest {
 	void 기존_Apple_인증_정보가_있으면_새로운_암호문으로_갱신한다() {
 		String previousEncryptedToken = appleRefreshTokenCipher.encrypt("previous-apple-refresh-token");
 		SocialCredential credential = SocialCredential.activeApple(GUARDIAN_ID, previousEncryptedToken);
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.APPLE, "test-subject");
+		when(guardianService.findOrRegisterForLogin("APPLE", user.subject(), null))
+				.thenReturn(Optional.of(new GuardianLoginResult(GUARDIAN_ID, false)));
 		when(socialCredentialRepository.findByGuardianIdAndProvider(GUARDIAN_ID, SocialProvider.APPLE))
 				.thenReturn(Optional.of(credential));
+		stubSessionSave();
+		when(accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID)).thenReturn(ACCESS_TOKEN);
 
-		authSessionService.saveAppleRefreshToken(GUARDIAN_ID, "new-apple-refresh-token");
+		authSessionService.login(new VerifiedSocialLogin(user, NONCE, "new-apple-refresh-token"));
 
 		assertThat(credential.getEncryptedRefreshToken()).isNotEqualTo(previousEncryptedToken);
 		assertThat(appleRefreshTokenCipher.decrypt(credential.getEncryptedRefreshToken()))
@@ -170,20 +180,28 @@ class AuthSessionServiceTest {
 		SocialCredential credential = new SocialCredential(
 				GUARDIAN_ID, SocialProvider.APPLE, previousEncryptedToken, "INACTIVE"
 		);
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.APPLE, "test-subject");
+		when(guardianService.findOrRegisterForLogin("APPLE", user.subject(), null))
+				.thenReturn(Optional.of(new GuardianLoginResult(GUARDIAN_ID, false)));
 		when(socialCredentialRepository.findByGuardianIdAndProvider(GUARDIAN_ID, SocialProvider.APPLE))
 				.thenReturn(Optional.of(credential));
 
-		assertThatThrownBy(() -> authSessionService.saveAppleRefreshToken(GUARDIAN_ID, "new-apple-refresh-token"))
+		assertThatThrownBy(() -> authSessionService.login(new VerifiedSocialLogin(user, NONCE, "new-apple-refresh-token")))
 				.isInstanceOf(IllegalStateException.class);
 		assertThat(credential.getEncryptedRefreshToken()).isEqualTo(previousEncryptedToken);
 		verify(socialCredentialRepository, never()).save(any());
+		verifyNoInteractions(authSessionRepository, refreshTokenRepository, accessTokenService);
 	}
 
 	@Test
 	void Apple_Refresh_Token이_비어_있으면_인증_정보를_저장하지_않는다() {
-		assertThatThrownBy(() -> authSessionService.saveAppleRefreshToken(GUARDIAN_ID, " "))
-				.isInstanceOf(IllegalArgumentException.class);
-		verifyNoInteractions(socialCredentialRepository);
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.APPLE, "test-subject");
+
+		assertThatThrownBy(() -> authSessionService.login(new VerifiedSocialLogin(user, NONCE, " ")))
+				.isInstanceOfSatisfying(BusinessException.class,
+						exception -> assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+		verifyNoInteractions(nonceService, guardianService, socialCredentialRepository,
+				authSessionRepository, refreshTokenRepository, accessTokenService);
 	}
 
 	@Test
@@ -192,10 +210,13 @@ class AuthSessionServiceTest {
 				authSessionRepository, refreshTokenRepository, accessTokenService, refreshTokenService, guardianService,
 				List.of(), nonceService, socialCredentialRepository, Optional.empty(), Optional.empty()
 		);
+		VerifiedSocialUser user = new VerifiedSocialUser(SocialProvider.APPLE, "test-subject");
+		when(guardianService.findOrRegisterForLogin("APPLE", user.subject(), null))
+				.thenReturn(Optional.of(new GuardianLoginResult(GUARDIAN_ID, true)));
 
-		assertThatThrownBy(() -> service.saveAppleRefreshToken(GUARDIAN_ID, "test-apple-refresh-token"))
+		assertThatThrownBy(() -> service.login(new VerifiedSocialLogin(user, NONCE, APPLE_RT)))
 				.isInstanceOf(IllegalStateException.class);
-		verifyNoInteractions(socialCredentialRepository);
+		verifyNoInteractions(socialCredentialRepository, authSessionRepository, refreshTokenRepository, accessTokenService);
 	}
 
 	@Test

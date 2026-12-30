@@ -26,7 +26,6 @@ import org.sopt.aepisode.global.exception.CommonErrorCode;
 import org.sopt.aepisode.guardian.dto.GuardianLoginResult;
 import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -108,8 +107,7 @@ public class AuthSessionService {
 		return new SocialLoginResult(tokens.accessToken(), tokens.refreshToken(), guardian.isNewUser());
 	}
 
-	@Transactional(propagation = Propagation.MANDATORY)
-	void saveAppleRefreshToken(Long guardianId, String appleRefreshToken) {
+	private void saveAppleRefreshToken(Long guardianId, String appleRefreshToken) {
 		if (guardianId == null) {
 			throw new IllegalArgumentException("보호자 식별자가 필요합니다.");
 		}
