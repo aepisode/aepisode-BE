@@ -46,6 +46,9 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 	}
 
 	GoogleTokenVerifier(List<String> clientIds, String jwkSetUri, Duration keyCacheTtl) {
+		if (clientIds.isEmpty() || !clientIds.stream().allMatch(StringUtils::hasText)) {
+			throw new IllegalArgumentException("GOOGLE_CLIENT_IDS에 Google 클라이언트 ID를 설정해야 합니다.");
+		}
 		// Bean으로 등록하면 우리 Access Token을 검증하는 JwtDecoder와 섞일 수 있어 이 클래스 안에서만 사용한다.
 		this.googleJwtDecoder = createDecoder(Set.copyOf(clientIds), jwkSetUri, keyCacheTtl);
 	}
