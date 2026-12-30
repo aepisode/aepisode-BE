@@ -16,9 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.security.SecureRandom;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -55,8 +53,6 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.CannotCreateTransactionException;
@@ -100,14 +96,6 @@ class SecurityConfigTest {
 
 	@MockitoBean
 	private NonceService nonceService;
-
-	@DynamicPropertySource
-	static void registerJwtSecret(DynamicPropertyRegistry registry) {
-		byte[] key = new byte[32];
-		new SecureRandom().nextBytes(key);
-		String secret = Base64.getEncoder().encodeToString(key);
-		registry.add("jwt.secret", () -> secret);
-	}
 
 	@ParameterizedTest
 	@ValueSource(strings = {
