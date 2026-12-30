@@ -34,6 +34,11 @@ import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.global.exception.BusinessException;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration;
+import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 
 class GoogleTokenVerifierTest {
 
@@ -46,6 +51,13 @@ class GoogleTokenVerifierTest {
 
 	private static RSAKey googleKey;
 	private static RSAKey attackerKey;
+
+	// 쉼표 구분과 빠진 설정값 처리를 실제 애플리케이션과 같게 맞춘다.
+	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
+			.withInitializer(context -> context.getBeanFactory()
+					.setConversionService(ApplicationConversionService.getSharedInstance()))
+			.withConfiguration(AutoConfigurations.of(PropertyPlaceholderAutoConfiguration.class))
+			.withUserConfiguration(GoogleTokenVerifier.class);
 
 	private HttpServer keyServer;
 	private GoogleTokenVerifier verifier;
@@ -155,6 +167,32 @@ class GoogleTokenVerifierTest {
 	@ValueSource(strings = {" ", "not-a-token", "a.b.c"})
 	void 토큰_형식이_아닌_값이면_인증에_실패한다(String token) {
 		assertInvalidCredentials(token);
+	}
+
+	@Test
+	void 클라이언트_ID를_쉼표로_나눠_설정하면_컨텍스트가_시작되고_JwtDecoder_Bean은_추가되지_않는다() {
+		contextRunner.withPropertyValues("auth.google.client-ids=" + CLIENT_ID + ", " + OTHER_CLIENT_ID)
+				.run(context -> {
+					assertThat(context).hasNotFailed();
+					assertThat(context).hasSingleBean(GoogleTokenVerifier.class);
+					assertThat(context).doesNotHaveBean(JwtDecoder.class);
+				});
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"", " ", "test-web-client-id,,test-other-client-id"})
+	void 클라이언트_ID가_비어_있으면_컨텍스트_시작에_실패한다(String clientIds) {
+		contextRunner.withPropertyValues("auth.google.client-ids=" + clientIds)
+				.run(context -> {
+					assertThat(context).hasFailed();
+					assertThat(context.getStartupFailure())
+							.hasRootCauseMessage("GOOGLE_CLIENT_IDS에 Google 클라이언트 ID를 설정해야 합니다.");
+				});
+	}
+
+	@Test
+	void 클라이언트_ID를_설정하지_않으면_컨텍스트_시작에_실패한다() {
+		contextRunner.run(context -> assertThat(context).hasFailed());
 	}
 
 	private void assertInvalidCredentials(String token) {
