@@ -271,6 +271,15 @@ class GoogleTokenVerifierTest {
 	}
 
 	@Test
+	void Google이_공개키를_교체한_뒤_서버에_장애가_나면_새_키로_서명한_토큰을_인증_실패로_처리하지_않는다() throws JOSEException {
+		verifier.verify(validToken(), NONCE);
+		RSAKey rotatedKey = new RSAKeyGenerator(2048).keyID("rotated-key").generate();
+		responseStatus = 500;
+
+		assertProviderUnavailable(verifier, sign(rotatedKey, "rotated-key", validClaims().build()));
+	}
+
+	@Test
 	@Timeout(10)
 	void 공개키_서버가_응답하지_않으면_제한_시간_안에_소셜_서버_장애로_응답한다() throws IOException, JOSEException {
 		try (ServerSocket silentServer = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
