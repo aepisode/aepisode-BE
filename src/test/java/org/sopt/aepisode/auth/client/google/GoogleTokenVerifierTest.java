@@ -50,6 +50,7 @@ class GoogleTokenVerifierTest {
 	private static final String NONCE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 	private static final String EMAIL = "guardian@example.com";
 	private static final Duration KEY_CACHE_TTL = Duration.ofHours(1);
+	private static final Duration KEY_REQUEST_INTERVAL = Duration.ofSeconds(30);
 
 	private static RSAKey googleKey;
 	private static RSAKey attackerKey;
@@ -82,7 +83,7 @@ class GoogleTokenVerifierTest {
 			exchange.close();
 		});
 		keyServer.start();
-		verifier = createVerifier(keyServer.getAddress().getPort(), KEY_CACHE_TTL);
+		verifier = createVerifier(keyServer.getAddress().getPort(), KEY_CACHE_TTL, KEY_REQUEST_INTERVAL);
 	}
 
 	@AfterEach
@@ -219,7 +220,7 @@ class GoogleTokenVerifierTest {
 	@Timeout(10)
 	void 공개키_서버가_응답하지_않으면_제한_시간_안에_소셜_서버_장애로_응답한다() throws IOException, JOSEException {
 		try (ServerSocket silentServer = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-			GoogleTokenVerifier silentVerifier = createVerifier(silentServer.getLocalPort(), KEY_CACHE_TTL);
+			GoogleTokenVerifier silentVerifier = createVerifier(silentServer.getLocalPort(), KEY_CACHE_TTL, KEY_REQUEST_INTERVAL);
 			Instant start = Instant.now();
 
 			assertProviderUnavailable(silentVerifier, validToken());
@@ -298,8 +299,10 @@ class GoogleTokenVerifierTest {
 		return Date.from(Instant.now().plusSeconds(seconds));
 	}
 
-	private static GoogleTokenVerifier createVerifier(int port, Duration keyCacheTtl) {
-		return new GoogleTokenVerifier(List.of(CLIENT_ID, OTHER_CLIENT_ID), keyUri(port), keyCacheTtl);
+	private static GoogleTokenVerifier createVerifier(int port, Duration keyCacheTtl, Duration keyRequestInterval) {
+		return new GoogleTokenVerifier(
+				List.of(CLIENT_ID, OTHER_CLIENT_ID), keyUri(port), keyCacheTtl, keyRequestInterval
+		);
 	}
 
 	private static String keyUri(int port) {

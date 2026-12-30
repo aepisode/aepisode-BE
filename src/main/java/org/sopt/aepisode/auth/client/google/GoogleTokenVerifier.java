@@ -2,6 +2,7 @@ package org.sopt.aepisode.auth.client.google;
 
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
+import com.nimbusds.jose.jwk.source.RateLimitReachedException;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jose.util.DefaultResourceRetriever;
 import java.net.MalformedURLException;
@@ -40,21 +41,24 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 	private static final Duration CLOCK_SKEW = Duration.ofSeconds(60);
 	private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(3);
 	private static final Duration KEY_CACHE_TTL = Duration.ofHours(1);
+	private static final Duration KEY_REQUEST_INTERVAL = Duration.ofSeconds(30);
 	private static final Duration KEY_REFRESH_LOCK_TIMEOUT = Duration.ofSeconds(10);
 
 	private final JwtDecoder googleJwtDecoder;
 
 	@Autowired
 	public GoogleTokenVerifier(@Value("${auth.google.client-ids}") List<String> clientIds) {
-		this(clientIds, GOOGLE_JWK_SET_URI, KEY_CACHE_TTL);
+		this(clientIds, GOOGLE_JWK_SET_URI, KEY_CACHE_TTL, KEY_REQUEST_INTERVAL);
 	}
 
-	GoogleTokenVerifier(List<String> clientIds, String jwkSetUri, Duration keyCacheTtl) {
+	GoogleTokenVerifier(
+			List<String> clientIds, String jwkSetUri, Duration keyCacheTtl, Duration keyRequestInterval
+	) {
 		if (clientIds.isEmpty() || !clientIds.stream().allMatch(StringUtils::hasText)) {
 			throw new IllegalArgumentException("GOOGLE_CLIENT_IDS에 Google 클라이언트 ID를 설정해야 합니다.");
 		}
 		// Bean으로 등록하면 우리 Access Token을 검증하는 JwtDecoder와 섞일 수 있어 이 클래스 안에서만 사용한다.
-		this.googleJwtDecoder = createDecoder(Set.copyOf(clientIds), jwkSetUri, keyCacheTtl);
+		this.googleJwtDecoder = createDecoder(Set.copyOf(clientIds), jwkSetUri, keyCacheTtl, keyRequestInterval);
 	}
 
 	@Override
@@ -91,8 +95,11 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 		}
 	}
 
-	private static JwtDecoder createDecoder(Set<String> clientIds, String jwkSetUri, Duration keyCacheTtl) {
-		NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSource(createKeySource(jwkSetUri, keyCacheTtl))
+	private static JwtDecoder createDecoder(
+			Set<String> clientIds, String jwkSetUri, Duration keyCacheTtl, Duration keyRequestInterval
+	) {
+		NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSource(
+						createKeySource(jwkSetUri, keyCacheTtl, keyRequestInterval))
 				.jwsAlgorithm(SignatureAlgorithm.RS256)
 				.build();
 
@@ -109,16 +116,20 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 		return decoder;
 	}
 
-	private static JWKSource<SecurityContext> createKeySource(String jwkSetUri, Duration keyCacheTtl) {
+	private static JWKSource<SecurityContext> createKeySource(
+			String jwkSetUri, Duration keyCacheTtl, Duration keyRequestInterval
+	) {
 		int timeoutMillis = (int) HTTP_TIMEOUT.toMillis();
 		DefaultResourceRetriever retriever = new DefaultResourceRetriever(
 				timeoutMillis, timeoutMillis, JWKSourceBuilder.DEFAULT_HTTP_SIZE_LIMIT
 		);
 		try {
+			// withJwkSetUri의 기본 설정은 모르는 키 번호가 올 때마다 Google을 호출한다.
+			// 로그인 API는 인증 없이 부를 수 있으므로, 위조 토큰으로 외부 호출이 늘지 않게 횟수를 제한한다.
 			return JWKSourceBuilder.<SecurityContext>create(URI.create(jwkSetUri).toURL(), retriever)
 					.cache(keyCacheTtl.toMillis(), KEY_REFRESH_LOCK_TIMEOUT.toMillis())
 					.refreshAheadCache(false)
-					.rateLimited(false)
+					.rateLimited(keyRequestInterval.toMillis())
 					.build();
 		} catch (MalformedURLException exception) {
 			throw new IllegalArgumentException("Google 공개키 주소가 올바르지 않습니다.", exception);
@@ -126,6 +137,11 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 	}
 
 	private static void logKeyFailure(Throwable cause) {
+		// 위조 토큰 때문에 요청 횟수 제한에 걸린 것을 Google 장애로 오해하지 않게 나눠 남긴다.
+		if (cause instanceof RateLimitReachedException) {
+			log.warn("Google public key refresh is rate limited");
+			return;
+		}
 		log.warn("Google public key is unavailable: {}", cause.getClass().getSimpleName());
 	}
 
