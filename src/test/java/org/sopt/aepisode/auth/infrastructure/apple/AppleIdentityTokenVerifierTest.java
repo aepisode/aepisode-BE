@@ -87,11 +87,42 @@ class AppleIdentityTokenVerifierTest {
 
 	@ParameterizedTest
 	@ValueSource(strings = {"parent@example.com", "test@privaterelay.appleid.com"})
-	void 검증된_Token의_일반_이메일과_가려진_이메일을_그대로_반환한다(String email) throws JOSEException {
+	void 확인된_일반_이메일과_가려진_이메일을_그대로_반환한다(String email) throws JOSEException {
 		expectPublicKey(signingKey);
-		String token = sign(validClaims().claim("email", email).build());
+		String booleanToken = sign(validClaims().claim("email", email).claim("email_verified", true).build());
+		String stringToken = sign(validClaims().claim("email", email).claim("email_verified", "true").build());
 
-		assertThat(verifier.verify(token, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT, email));
+		assertThat(verifier.verify(booleanToken, NONCE))
+				.isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT, email));
+		assertThat(verifier.verify(stringToken, NONCE))
+				.isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT, email));
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = {"false", "TRUE", " true ", "unknown"})
+	void 이메일_확인_정보가_없거나_유효하지_않으면_이메일만_제외한다(String emailVerified) throws JOSEException {
+		expectPublicKey(signingKey);
+		String token = sign(validClaims()
+				.claim("email", "parent@example.com")
+				.claim("email_verified", emailVerified)
+				.build());
+
+		assertThat(verifier.verify(token, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT));
+	}
+
+	@Test
+	void 이메일_확인_정보가_false이거나_지원하지_않는_자료형이면_이메일만_제외한다() throws JOSEException {
+		expectPublicKey(signingKey);
+		String booleanToken = sign(validClaims()
+				.claim("email", "parent@example.com").claim("email_verified", false).build());
+		String numberToken = sign(validClaims()
+				.claim("email", "parent@example.com").claim("email_verified", 1).build());
+
+		assertThat(verifier.verify(booleanToken, NONCE))
+				.isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT));
+		assertThat(verifier.verify(numberToken, NONCE))
+				.isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT));
 	}
 
 	@ParameterizedTest
@@ -99,7 +130,7 @@ class AppleIdentityTokenVerifierTest {
 	@ValueSource(strings = {" "})
 	void 이메일이_없거나_공백이어도_사용자_식별자로_검증에_성공한다(String email) throws JOSEException {
 		expectPublicKey(signingKey);
-		String token = sign(validClaims().claim("email", email).build());
+		String token = sign(validClaims().claim("email", email).claim("email_verified", true).build());
 
 		assertThat(verifier.verify(token, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT, null));
 	}
@@ -108,7 +139,7 @@ class AppleIdentityTokenVerifierTest {
 	void 이메일이_문자열이_아닌_Token은_검증에_실패한다() throws JOSEException {
 		expectPublicKey(signingKey);
 
-		assertInvalidToken(sign(validClaims().claim("email", 123L).build()), NONCE);
+		assertInvalidToken(sign(validClaims().claim("email", 123L).claim("email_verified", true).build()), NONCE);
 	}
 
 	@Test

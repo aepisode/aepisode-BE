@@ -127,7 +127,10 @@ public class AppleIdentityTokenVerifier implements SocialTokenVerifier {
 		if (emailClaim != null && !(emailClaim instanceof String)) {
 			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
-		String loginEmail = emailClaim instanceof String email && StringUtils.hasText(email) ? email : null;
+		Object emailVerifiedClaim = jwt.getClaims().get("email_verified");
+		boolean emailVerified = Boolean.TRUE.equals(emailVerifiedClaim) || "true".equals(emailVerifiedClaim);
+		String loginEmail = emailVerified && emailClaim instanceof String email && StringUtils.hasText(email)
+				? email : null;
 		return new VerifiedSocialUser(provider(), jwt.getSubject(), loginEmail);
 	}
 
