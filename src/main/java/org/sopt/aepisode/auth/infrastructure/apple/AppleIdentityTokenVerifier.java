@@ -8,6 +8,7 @@ import java.util.Map;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
+import org.sopt.aepisode.auth.service.SocialTokenVerifier;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
@@ -24,7 +25,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestOperations;
 
-public class AppleIdentityTokenVerifier {
+public class AppleIdentityTokenVerifier implements SocialTokenVerifier {
 
 	private static final String ISSUER = "https://appleid.apple.com";
 	private static final String JWK_SET_URI = ISSUER + "/auth/keys";
@@ -60,27 +61,38 @@ public class AppleIdentityTokenVerifier {
 		));
 	}
 
+	@Override
+	public SocialProvider provider() {
+		return SocialProvider.APPLE;
+	}
+
+	@Override
 	public VerifiedSocialUser verify(String identityToken, String expectedNonce) {
 		if (!StringUtils.hasText(identityToken) || !StringUtils.hasText(expectedNonce)
 				|| !hasValidTokenFormat(identityToken)) {
-			throw new BusinessException(AuthErrorCode.INVALID_SOCIAL_TOKEN);
+			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
 
 		Jwt jwt;
 		try {
 			jwt = decoder.decode(identityToken);
 		} catch (BadJwtException exception) {
-			throw new BusinessException(AuthErrorCode.INVALID_SOCIAL_TOKEN);
+			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		} catch (JwtException exception) {
-			throw new BusinessException(AuthErrorCode.SOCIAL_AUTHENTICATION_UNAVAILABLE);
+			throw new BusinessException(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR);
 		}
 
-		// expectedNonce에는 요청에서 받은 값을 그대로 사용하지 않고 서버가 발급한 로그인 요청에 대응하는 값을 전달해야 한다.
+		// 발급 여부와 유효 기간은 공통 로그인 흐름에서 확인하고, 여기서는 서명된 nonce 클레임과 대조한다.
 		if (!expectedNonce.equals(jwt.getClaims().get("nonce"))) {
-			throw new BusinessException(AuthErrorCode.INVALID_SOCIAL_TOKEN);
+			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
 		}
 
-		return new VerifiedSocialUser(SocialProvider.APPLE, jwt.getSubject());
+		Object emailClaim = jwt.getClaims().get("email");
+		if (emailClaim != null && !(emailClaim instanceof String)) {
+			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
+		String loginEmail = emailClaim instanceof String email && StringUtils.hasText(email) ? email : null;
+		return new VerifiedSocialUser(provider(), jwt.getSubject(), loginEmail);
 	}
 
 	private boolean hasValidTokenFormat(String identityToken) {

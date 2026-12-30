@@ -31,6 +31,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
+import org.sopt.aepisode.auth.service.SocialTokenVerifier;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -43,14 +44,14 @@ class AppleIdentityTokenVerifierTest {
 	private static final String JWK_SET_URI = ISSUER + "/auth/keys";
 	private static final String CLIENT_ID = "org.sopt.aepisode.test";
 	private static final String SUBJECT = "apple-user-id";
-	private static final String NONCE = "expected-nonce";
+	private static final String NONCE = "A".repeat(43);
 
 	private static RSAKey signingKey;
 	private static RSAKey otherKey;
 
 	private final RestTemplate restTemplate = new RestTemplate();
 	private final MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
-	private final AppleIdentityTokenVerifier verifier = new AppleIdentityTokenVerifier(CLIENT_ID, restTemplate);
+	private final SocialTokenVerifier verifier = new AppleIdentityTokenVerifier(CLIENT_ID, restTemplate);
 
 	@BeforeAll
 	static void generateKeys() throws JOSEException {
@@ -64,12 +65,43 @@ class AppleIdentityTokenVerifierTest {
 	}
 
 	@Test
+	void Apple_검증기는_APPLE_제공자를_반환한다() {
+		assertThat(verifier.provider()).isEqualTo(SocialProvider.APPLE);
+	}
+
+	@Test
 	void 유효한_Identity_Token을_검증하면_Apple_사용자_정보가_반환된다() throws JOSEException {
 		expectPublicKey(signingKey);
 
 		VerifiedSocialUser user = verifier.verify(sign(validClaims().build()), NONCE);
 
 		assertThat(user).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"parent@example.com", "test@privaterelay.appleid.com"})
+	void 검증된_Token의_일반_이메일과_가려진_이메일을_그대로_반환한다(String email) throws JOSEException {
+		expectPublicKey(signingKey);
+		String token = sign(validClaims().claim("email", email).build());
+
+		assertThat(verifier.verify(token, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT, email));
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = {" "})
+	void 이메일이_없거나_공백이어도_사용자_식별자로_검증에_성공한다(String email) throws JOSEException {
+		expectPublicKey(signingKey);
+		String token = sign(validClaims().claim("email", email).build());
+
+		assertThat(verifier.verify(token, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.APPLE, SUBJECT, null));
+	}
+
+	@Test
+	void 이메일이_문자열이_아닌_Token은_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+
+		assertInvalidToken(sign(validClaims().claim("email", 123L).build()), NONCE);
 	}
 
 	@Test
@@ -203,7 +235,14 @@ class AppleIdentityTokenVerifierTest {
 	void Nonce가_일치하지_않는_Token은_검증에_실패한다() throws JOSEException {
 		expectPublicKey(signingKey);
 
-		assertInvalidToken(sign(validClaims().build()), "different-nonce");
+		assertInvalidToken(sign(validClaims().build()), "B".repeat(43));
+	}
+
+	@Test
+	void Nonce가_문자열이_아닌_Token은_검증에_실패한다() throws JOSEException {
+		expectPublicKey(signingKey);
+
+		assertInvalidToken(sign(validClaims().claim("nonce", 123L).build()), NONCE);
 	}
 
 	@ParameterizedTest
@@ -286,14 +325,14 @@ class AppleIdentityTokenVerifierTest {
 	private void assertInvalidToken(String token, String nonce) {
 		assertThatThrownBy(() -> verifier.verify(token, nonce))
 				.isInstanceOfSatisfying(BusinessException.class, exception ->
-						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_SOCIAL_TOKEN)
+						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS)
 				);
 	}
 
 	private void assertUnavailable(String token) {
 		assertThatThrownBy(() -> verifier.verify(token, NONCE))
 				.isInstanceOfSatisfying(BusinessException.class, exception ->
-						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.SOCIAL_AUTHENTICATION_UNAVAILABLE)
+						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR)
 				);
 	}
 }

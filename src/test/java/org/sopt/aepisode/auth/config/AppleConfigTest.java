@@ -6,7 +6,9 @@ import java.util.Base64;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.infrastructure.apple.AppleIdentityTokenVerifier;
+import org.sopt.aepisode.auth.service.SocialTokenVerifier;
 import org.springframework.boot.context.properties.bind.validation.BindValidationException;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -31,6 +33,7 @@ class AppleConfigTest {
 			assertThat(context).hasNotFailed();
 			assertThat(context).doesNotHaveBean(AppleProperties.class);
 			assertThat(context).doesNotHaveBean(AppleIdentityTokenVerifier.class);
+			assertThat(context).doesNotHaveBean(SocialTokenVerifier.class);
 		});
 	}
 
@@ -41,6 +44,7 @@ class AppleConfigTest {
 					assertThat(context).hasNotFailed();
 					assertThat(context).doesNotHaveBean(AppleProperties.class);
 					assertThat(context).doesNotHaveBean(AppleIdentityTokenVerifier.class);
+					assertThat(context).doesNotHaveBean(SocialTokenVerifier.class);
 				});
 	}
 
@@ -49,6 +53,8 @@ class AppleConfigTest {
 		withAppleCredentials().run(context -> {
 			assertThat(context).hasSingleBean(AppleProperties.class);
 			assertThat(context).hasSingleBean(AppleIdentityTokenVerifier.class);
+			assertThat(context).hasSingleBean(SocialTokenVerifier.class);
+			assertThat(context.getBean(SocialTokenVerifier.class).provider()).isEqualTo(SocialProvider.APPLE);
 			AppleProperties properties = context.getBean(AppleProperties.class);
 			assertThat(properties.getClientId()).isEqualTo("org.sopt.aepisode.test");
 			assertThat(properties.getTeamId()).isEqualTo("test-team-id");
