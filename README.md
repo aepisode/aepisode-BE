@@ -126,19 +126,19 @@ Git Flow를 사용합니다. 작업 브랜치는 `develop`에서 생성하고, P
 
 ### Apple 로그인 로컬 연동
 
-Apple 로그인을 실제로 연동할 때만 Git에서 제외되는 로컬 설정 파일을 만듭니다.
+Apple 로그인을 실제로 연동할 때는 프로젝트 루트의 `.env`에 환경 변수를 추가합니다. 기존 파일이 있다면 그대로 사용합니다.
 
 ```bash
-touch .env.apple.local
-chmod 600 .env.apple.local
-nano .env.apple.local
+touch .env
+chmod 600 .env
+nano .env
 ```
 
-```bash
+```dotenv
 APPLE_CLIENT_ID='<앱의 Bundle ID>'
 APPLE_TEAM_ID='<Apple Team ID>'
 APPLE_KEY_ID='<Apple Key ID>'
-APPLE_PRIVATE_KEY="$(cat "$HOME/Downloads/AuthKey_<Key ID>.p8")"
+APPLE_PRIVATE_KEY='-----BEGIN PRIVATE KEY-----\n<개인 키 본문>\n-----END PRIVATE KEY-----'
 APPLE_REFRESH_TOKEN_ENCRYPTION_KEY='<로컬 전용 Base64 암호화 키>'
 APPLE_LOGIN_ENABLED=true
 ```
@@ -146,10 +146,10 @@ APPLE_LOGIN_ENABLED=true
 기존 `JWT_SECRET` 설정을 유지한 상태에서 실행합니다.
 
 ```bash
-(set -a; source .env.apple.local; set +a; ./gradlew bootRun)
+(set -a; source ./.env; set +a; ./gradlew bootRun)
 ```
 
-- `APPLE_PRIVATE_KEY`에는 파일 경로가 아닌 개인 키의 내용이 들어갑니다. 실제 파일 위치에 맞게 경로를 수정합니다.
+- `APPLE_PRIVATE_KEY`에는 `.p8` 파일의 PEM 내용에서 줄바꿈을 `\n`으로 바꾼 한 줄의 값을 설정합니다. Docker Compose도 `.env`를 읽으므로 파일 경로나 `$(cat ...)` 같은 셸 명령을 값으로 사용하지 않습니다.
 - Refresh Token 암호화 키는 `openssl rand -base64 32`로 한 번 생성해 안전하게 보관하고 같은 로컬 DB를 사용하는 동안 유지합니다. JWT 서명 키와 공유하지 않습니다.
 - 일반 테스트에는 실제 Apple 인증 정보가 필요하지 않습니다. Apple 로그인을 활성화하지 않은 터미널에서 실행합니다.
 - 개발·운영 서버 설정은 [배포 가이드](deploy/README.md#환경-변수-추가)를 참고합니다.
