@@ -1,0 +1,119 @@
+home:
+  get:
+    tags: [home]
+    operationId: getHome
+    summary: 홈 조회
+    description: |
+      홈 화면에 필요한 정보를 한 번에 가져온다.
+
+      - 남은 별, 제작 상태, 동화 3편을 모아서 준다. 숨긴 동화는 넣지 않는다.
+      - 만든 동화가 없으면 추천 동화 3편을 준다.
+      - 만든 동화가 3편보다 적으면 남은 자리를 추천 동화로 채우고 type을 RECOMMENDED로 준다.
+      - production에는 만드는 중이거나 마지막으로 실패한 동화를 준다. 둘 다 없으면 null이다. 앱은 이 값으로 위쪽 카드를 보여준다.
+      - 실패 표시는 동화를 다시 만들거나, 새 대본을 만들거나, 대본 보관 기간이 지나면 사라진다.
+      - [동화 만들기]를 누르면 앱은 만드는 중인 동화, 별 0개, 저장된 대본(작성 중인 대본 조회 API), 고민 입력 순서로 확인한다. 별이 0개면 버튼을 막는다.
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetHomeResponse'
+            example:
+              success: true
+              data:
+                starBalance: 0
+                hasMyStory: true
+                production:
+                  storyId: 102
+                  scriptId: 55
+                  status: PROCESSING
+                  starRefunded: false
+                stories:
+                  - storyId: 101
+                    title: 솔이와 톡 쏘는 치약
+                    coverImageUrl: https://.../cover.webp
+                    type: MINE
+                  - storyId: 3
+                    title: 하루와 노란 별
+                    coverImageUrl: https://.../cover.webp
+                    type: RECOMMENDED
+              error: null
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+
+schemas:
+  GetHomeResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [starBalance, hasMyStory, production, stories]
+        properties:
+          starBalance:
+            type: integer
+            description: 남은 별 개수
+            example: 1
+          hasMyStory:
+            type: boolean
+            description: 만든 동화가 있는지. false면 첫 방문 홈
+            example: true
+          production:
+            type: object
+            nullable: true
+            description: 만드는 중이거나 실패한 동화
+            required: [storyId, scriptId, status, starRefunded]
+            properties:
+              storyId:
+                type: integer
+                format: int64
+                description: 동화 ID
+                example: 102
+              scriptId:
+                type: integer
+                format: int64
+                description: 대본 ID. [다시 만들기]에서 쓴다
+                example: 55
+              status:
+                type: string
+                enum: [CHECKING, PROCESSING, REJECTED, FAILED]
+                description: CHECKING(내용 확인), PROCESSING(제작 중), REJECTED(대본 수정 필요), FAILED(실패)
+                example: PROCESSING
+              starRefunded:
+                type: boolean
+                description: 별을 돌려줬는지
+                example: false
+          stories:
+            type: array
+            description: 홈에 보여줄 동화. 최대 3편
+            items:
+              type: object
+              required: [storyId, title, coverImageUrl, type]
+              properties:
+                storyId:
+                  type: integer
+                  format: int64
+                  description: 동화 ID
+                  example: 101
+                title:
+                  type: string
+                  description: 제목
+                  example: 솔이와 톡 쏘는 치약
+                coverImageUrl:
+                  type: string
+                  nullable: true
+                  description: 표지 그림 주소
+                  example: https://.../cover.webp
+                type:
+                  type: string
+                  enum: [MINE, RECOMMENDED]
+                  description: MINE(내 동화), RECOMMENDED(추천)
+                  example: MINE
+      error:
+        type: object
+        nullable: true
+        example: null
