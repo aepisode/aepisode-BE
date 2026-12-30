@@ -39,6 +39,7 @@ out/
 *.pem
 *.key
 *.p12
+*.p8
 id_rsa*
 id_ed25519*
 *accessKeys*.csv
