@@ -1,0 +1,113 @@
+openapi: 3.0.3
+info:
+  title: 애피소드 API
+  version: 1.0.0
+  description: |
+    이 문서가 API의 최종 기준이다. 노션과 다르면 이 문서를 따른다.
+    아직 구현하지 않은 API도 들어 있다.
+
+    **공통 규칙**
+
+    - 인증이 필요한 API는 `Authorization: Bearer {accessToken}` 헤더를 보낸다.
+    - 날짜와 시간은 한국 시간 ISO 8601 형식이다. 예) `2026-12-28T15:30:00+09:00`
+    - 목록은 cursor와 size로 나눠서 가져온다.
+    - 다른 사람의 데이터를 요청하면 있는지 알 수 없게 404로 답한다.
+    - 별과 AI 비용이 드는 요청은 `Idempotency-Key` 헤더로 중복을 막는다.
+    - 앱은 메시지가 아니라 `error.code`로 상황을 구분한다.
+
+    **모든 API에서 나올 수 있는 에러**
+
+    | 상황 | 상태 코드 | 에러 코드 |
+    | --- | --- | --- |
+    | 가입 단계를 끝내지 않음 | 403 | USER_403_001 |
+    | 없는 주소 | 404 | COMMON_404_000 |
+    | 서버 오류 | 500 | COMMON_500_000 |
+servers:
+  - url: /
+    description: 지금 보고 있는 서버
+  - url: https://dev-api.aepisod.com
+    description: 개발 서버
+security:
+  - bearerAuth: []
+tags:
+  - name: auth
+    description: 로그인
+  - name: user
+    description: 회원
+  - name: consent
+    description: 약관과 보호자 동의
+  - name: child
+    description: 아이 정보
+  - name: home
+    description: 홈
+  - name: star
+    description: 별
+  - name: script
+    description: 대본
+  - name: story
+    description: 동화 제작과 조회
+  - name: viewing
+    description: 감상 기록
+  - name: guide
+    description: 대화 가이드
+paths:
+  /api/v1/auth/social/login:
+    $ref: ./paths/auth.yaml#/socialLogin
+  /api/v1/auth/token/refresh:
+    $ref: ./paths/auth.yaml#/tokenRefresh
+  /api/v1/auth/logout:
+    $ref: ./paths/auth.yaml#/logout
+  /api/v1/users/me:
+    $ref: ./paths/user.yaml#/me
+  /api/v1/terms:
+    $ref: ./paths/consent.yaml#/terms
+  /api/v1/consents:
+    $ref: ./paths/consent.yaml#/consents
+  /api/v1/guardian-consent/email:
+    $ref: ./paths/consent.yaml#/guardianConsentEmail
+  /api/v1/guardian-consent:
+    $ref: ./paths/consent.yaml#/guardianConsent
+  /api/v1/consents/{consentType}:
+    $ref: ./paths/consent.yaml#/consent
+  /api/v1/children:
+    $ref: ./paths/child.yaml#/children
+  /api/v1/children/me:
+    $ref: ./paths/child.yaml#/myChild
+  /api/v1/home:
+    $ref: ./paths/home.yaml#/home
+  /api/v1/stars:
+    $ref: ./paths/star.yaml#/stars
+  /api/v1/stars/histories:
+    $ref: ./paths/star.yaml#/starHistories
+  /api/v1/scripts:
+    $ref: ./paths/script.yaml#/scripts
+  /api/v1/scripts/{scriptId}:
+    $ref: ./paths/script.yaml#/script
+  /api/v1/scripts/current:
+    $ref: ./paths/script.yaml#/currentScript
+  /api/v1/scripts/{scriptId}/regenerate:
+    $ref: ./paths/script.yaml#/scriptRegenerate
+  /api/v1/stories:
+    $ref: ./paths/story.yaml#/stories
+  /api/v1/stories/{storyId}/production:
+    $ref: ./paths/story.yaml#/storyProduction
+  /api/v1/stories/recommended:
+    $ref: ./paths/story.yaml#/recommendedStories
+  /api/v1/stories/{storyId}/playback:
+    $ref: ./paths/story.yaml#/storyPlayback
+  /api/v1/stories/{storyId}/viewings:
+    $ref: ./paths/viewing.yaml#/storyViewings
+  /api/v1/viewings/{viewingId}/complete:
+    $ref: ./paths/viewing.yaml#/viewingComplete
+  /api/v1/guides:
+    $ref: ./paths/guide.yaml#/guides
+  /api/v1/viewings/{viewingId}/guide:
+    $ref: ./paths/guide.yaml#/viewingGuide
+  /api/v1/stories/{storyId}/guide:
+    $ref: ./paths/guide.yaml#/storyGuide
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

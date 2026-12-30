@@ -1,0 +1,108 @@
+schemas:
+  Error:
+    type: object
+    required: [code, message, errorMessage]
+    properties:
+      code:
+        type: string
+        description: 앱은 이 값으로 에러를 구분한다
+        example: COMMON_400_002
+      message:
+        type: string
+        example: 입력값이 올바르지 않습니다.
+      errorMessage:
+        type: string
+        nullable: true
+        description: 상세 이유. 없으면 null
+        example: null
+  ErrorBody:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: false
+      data:
+        type: object
+        nullable: true
+        example: null
+      error:
+        $ref: '#/schemas/Error'
+parameters:
+  IdempotencyKey:
+    name: Idempotency-Key
+    in: header
+    required: true
+    description: 같은 요청인지 구분하는 값. 버튼을 누를 때 앱이 한 번 만들고, 재전송할 때 같은 값을 쓴다
+    schema:
+      type: string
+      format: uuid
+      example: 7f3c1a52-0c1e-4f0a-9a55-1f6f0a2f7d11
+  Cursor:
+    name: cursor
+    in: query
+    required: false
+    description: 다음 목록의 시작 위치. 첫 요청에는 보내지 않는다
+    schema:
+      type: string
+  Size:
+    name: size
+    in: query
+    required: false
+    description: 한 번에 가져올 개수
+    schema:
+      type: integer
+      minimum: 1
+      maximum: 50
+      default: 20
+responses:
+  InvalidInput:
+    description: 요청 값이 올바르지 않음
+    content:
+      application/json:
+        schema:
+          $ref: '#/schemas/ErrorBody'
+        examples:
+          COMMON_400_002:
+            summary: 필수값이 없거나 형식이 틀림
+            value:
+              success: false
+              data: null
+              error:
+                code: COMMON_400_002
+                message: 입력값이 올바르지 않습니다.
+                errorMessage: null
+  Unauthorized:
+    description: 인증 실패
+    content:
+      application/json:
+        schema:
+          $ref: '#/schemas/ErrorBody'
+        examples:
+          AUTH_401_000:
+            summary: 액세스 토큰이 만료됨. 토큰 재발급 API로 다시 받는다
+            value:
+              success: false
+              data: null
+              error:
+                code: AUTH_401_000
+                message: 토큰이 만료되었습니다.
+                errorMessage: null
+          AUTH_401_001:
+            summary: 토큰이 잘못됨
+            value:
+              success: false
+              data: null
+              error:
+                code: AUTH_401_001
+                message: 유효하지 않은 토큰입니다.
+                errorMessage: null
+          AUTH_401_002:
+            summary: 토큰이 없음
+            value:
+              success: false
+              data: null
+              error:
+                code: AUTH_401_002
+                message: 토큰이 존재하지 않습니다.
+                errorMessage: null
