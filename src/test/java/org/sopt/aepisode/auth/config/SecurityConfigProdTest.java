@@ -8,6 +8,7 @@ import java.util.Base64;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.auth.service.AuthSessionService;
+import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.springdoc.core.configuration.SpringDocConfiguration;
 import org.springdoc.core.properties.SpringDocConfigProperties;
@@ -46,6 +47,9 @@ class SecurityConfigProdTest {
 
 	@MockitoBean
 	private TokenReissueService tokenReissueService;
+
+	@MockitoBean
+	private NonceService nonceService;
 
 	@DynamicPropertySource
 	static void registerJwtSecret(DynamicPropertyRegistry registry) {

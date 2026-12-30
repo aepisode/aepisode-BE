@@ -4,11 +4,14 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.LogoutRequest;
+import org.sopt.aepisode.auth.dto.NonceRequest;
+import org.sopt.aepisode.auth.dto.NonceResponse;
 import org.sopt.aepisode.auth.dto.SocialLoginRequest;
 import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
 import org.sopt.aepisode.auth.dto.TokenReissueRequest;
 import org.sopt.aepisode.auth.service.AuthSessionService;
+import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.sopt.aepisode.global.response.BaseResponse;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,6 +26,12 @@ public class AuthController {
 
 	private final TokenReissueService tokenReissueService;
 	private final AuthSessionService authSessionService;
+	private final NonceService nonceService;
+
+	@PostMapping("/social/nonce")
+	public BaseResponse<NonceResponse> issueNonce(@Valid @RequestBody NonceRequest request) {
+		return BaseResponse.success(new NonceResponse(nonceService.issueNonce(request.provider())));
+	}
 
 	@PostMapping("/social/login")
 	public BaseResponse<SocialLoginResult> login(@Valid @RequestBody SocialLoginRequest request) {

@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import org.junit.jupiter.api.Test;
 import org.sopt.aepisode.auth.config.SecurityConfig;
 import org.sopt.aepisode.auth.service.AuthSessionService;
+import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -31,6 +32,9 @@ class OpenApiDocsConfigProdTest {
 
 	@MockitoBean
 	private TokenReissueService tokenReissueService;
+
+	@MockitoBean
+	private NonceService nonceService;
 
 	@Test
 	void 운영_환경에서는_명세_파일을_볼_수_없다() throws Exception {

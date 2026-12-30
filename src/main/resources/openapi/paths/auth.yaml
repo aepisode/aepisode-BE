@@ -1,3 +1,30 @@
+socialNonce:
+  post:
+    tags: [auth]
+    operationId: issueNonce
+    summary: 소셜 로그인 Nonce 발급
+    description: |
+      Apple 또는 Google 로그인 요청에 사용할 일회성 Nonce를 발급한다.
+      로그인 제공자별로 저장하며 기본 유효기간은 5분이다.
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/schemas/NonceRequest'
+          example:
+            provider: APPLE
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/NonceResponse'
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+
 socialLogin:
   post:
     tags: [auth]
@@ -180,6 +207,33 @@ logout:
         $ref: ../common.yaml#/responses/Unauthorized
 
 schemas:
+  NonceRequest:
+    type: object
+    required: [provider]
+    properties:
+      provider:
+        type: string
+        enum: [APPLE, GOOGLE]
+  NonceResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [nonce]
+        properties:
+          nonce:
+            type: string
+            description: 발급된 Nonce 원문
+            minLength: 43
+            maxLength: 43
+      error:
+        type: object
+        nullable: true
+        example: null
   SocialLoginRequest:
     type: object
     required: [provider, identityToken]

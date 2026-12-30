@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.sopt.aepisode.auth.config.JwtConfig;
@@ -31,6 +32,7 @@ import org.sopt.aepisode.auth.config.SecurityConfig;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.dto.LogoutRequest;
+import org.sopt.aepisode.auth.dto.NonceResponse;
 import org.sopt.aepisode.auth.dto.SocialLoginRequest;
 import org.sopt.aepisode.auth.dto.SocialLoginResult;
 import org.sopt.aepisode.auth.dto.TokenPair;
@@ -38,6 +40,7 @@ import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.auth.exception.RefreshTokenReuseException;
 import org.sopt.aepisode.auth.service.AccessTokenService;
 import org.sopt.aepisode.auth.service.AuthSessionService;
+import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.sopt.aepisode.global.exception.CommonErrorCode;
@@ -63,6 +66,8 @@ import org.springframework.test.web.servlet.ResultActions;
 @ActiveProfiles("test")
 class AuthControllerTest {
 
+	private static final String NONCE_PATH = "/api/v1/auth/social/nonce";
+	private static final String NONCE = "test-nonce";
 	private static final String LOGIN_PATH = "/api/v1/auth/social/login";
 	private static final String IDENTITY_TOKEN = "test-identity-token";
 	private static final String LOGIN_BODY = """
@@ -96,12 +101,90 @@ class AuthControllerTest {
 	@MockitoBean
 	private AuthSessionService authSessionService;
 
+	@MockitoBean
+	private NonceService nonceService;
+
 	@DynamicPropertySource
 	static void registerJwtSecret(DynamicPropertyRegistry registry) {
 		byte[] key = new byte[32];
 		new SecureRandom().nextBytes(key);
 		String secret = Base64.getEncoder().encodeToString(key);
 		registry.add("jwt.secret", () -> secret);
+	}
+
+	@ParameterizedTest
+	@EnumSource(SocialProvider.class)
+	void Access_Token_없이_소셜_로그인_제공자별_Nonce를_발급받을_수_있다(SocialProvider provider) throws Exception {
+		when(nonceService.issueNonce(provider)).thenReturn(NONCE);
+
+		mockMvc.perform(post(NONCE_PATH)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"provider\":\"%s\"}".formatted(provider.name())))
+				.andExpect(status().isOk())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.success").value(true))
+				.andExpect(jsonPath("$.data.nonce").value(NONCE))
+				.andExpect(jsonPath("$.error").value(nullValue()))
+				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
+		verify(nonceService).issueNonce(provider);
+		verifyNoMoreInteractions(nonceService);
+		verifyNoInteractions(authSessionService, tokenReissueService);
+	}
+
+	@Test
+	void 유효하지_않은_Access_Token이_헤더에_있어도_Nonce를_발급받을_수_있다() throws Exception {
+		when(nonceService.issueNonce(SocialProvider.APPLE)).thenReturn(NONCE);
+
+		mockMvc.perform(post(NONCE_PATH)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer invalid-access-token")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"provider\":\"APPLE\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.nonce").value(NONCE));
+		verify(nonceService).issueNonce(SocialProvider.APPLE);
+		verifyNoInteractions(authSessionService, tokenReissueService);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"{}", "{\"provider\":null}", "{\"provider\":\"\"}", "{\"provider\":\"KAKAO\"}"})
+	void 소셜_로그인_제공자가_누락되거나_유효하지_않으면_Nonce_발급을_요청할_수_없다(String body) throws Exception {
+		mockMvc.perform(post(NONCE_PATH).contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("COMMON_400_002"))
+				.andExpect(jsonPath("$.error.message").value("입력값이 올바르지 않습니다."))
+				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+		verifyNoInteractions(nonceService, authSessionService, tokenReissueService);
+	}
+
+	@Test
+	void Nonce_저장에_실패하면_내부_정보를_노출하지_않고_500을_반환한다() throws Exception {
+		when(nonceService.issueNonce(SocialProvider.GOOGLE))
+				.thenThrow(new IllegalStateException("test-internal-error"));
+
+		mockMvc.perform(post(NONCE_PATH)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"provider\":\"GOOGLE\"}"))
+				.andExpect(status().isInternalServerError())
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("COMMON_500_000"))
+				.andExpect(jsonPath("$.error.message").value("서버 내부 오류입니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()))
+				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+		verifyNoInteractions(authSessionService, tokenReissueService);
+	}
+
+	@Test
+	void Nonce_발급_POST_외에는_AT_인증이_유지된다() throws Exception {
+		mockMvc.perform(get(NONCE_PATH)).andExpect(status().isUnauthorized());
+		verifyNoInteractions(nonceService, authSessionService, tokenReissueService);
+	}
+
+	@Test
+	void Nonce_발급_응답을_문자열로_변환하면_Nonce_원문을_노출하지_않는다() {
+		assertThat(new NonceResponse(NONCE).toString()).doesNotContain(NONCE);
 	}
 
 	@Test

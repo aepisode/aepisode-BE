@@ -56,6 +56,7 @@ public class SecurityConfig {
 		jwtAuthenticationConverter.setJwtGrantedAuthoritiesConverter(jwt -> List.of());
 		OrRequestMatcher publicAuthRequests = new OrRequestMatcher(
 				PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/auth/token/refresh"),
+				PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/auth/social/nonce"),
 				PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/auth/social/login"),
 				PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/auth/logout")
 		);

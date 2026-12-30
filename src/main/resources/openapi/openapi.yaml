@@ -51,6 +51,8 @@ tags:
   - name: guide
     description: 대화 가이드
 paths:
+  /api/v1/auth/social/nonce:
+    $ref: ./paths/auth.yaml#/socialNonce
   /api/v1/auth/social/login:
     $ref: ./paths/auth.yaml#/socialLogin
   /api/v1/auth/token/refresh:
