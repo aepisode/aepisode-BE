@@ -1,6 +1,7 @@
 package org.sopt.aepisode.auth.config;
 
 import java.time.Duration;
+import org.sopt.aepisode.auth.infrastructure.apple.AppleClientSecretGenerator;
 import org.sopt.aepisode.auth.infrastructure.apple.AppleIdentityTokenVerifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -13,6 +14,13 @@ import org.springframework.web.client.RestTemplate;
 @ConditionalOnProperty(prefix = "auth.apple", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(AppleProperties.class)
 public class AppleConfig {
+
+	@Bean
+	public AppleClientSecretGenerator appleClientSecretGenerator(AppleProperties properties) {
+		return new AppleClientSecretGenerator(
+				properties.getClientId(), properties.getTeamId(), properties.getKeyId(), properties.getPrivateKey()
+		);
+	}
 
 	@Bean
 	public AppleIdentityTokenVerifier appleIdentityTokenVerifier(AppleProperties properties) {

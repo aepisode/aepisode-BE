@@ -2,11 +2,16 @@ package org.sopt.aepisode.auth.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.security.GeneralSecurityException;
+import java.security.KeyPairGenerator;
+import java.security.spec.ECGenParameterSpec;
 import java.util.Base64;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.auth.domain.SocialProvider;
+import org.sopt.aepisode.auth.infrastructure.apple.AppleClientSecretGenerator;
 import org.sopt.aepisode.auth.infrastructure.apple.AppleIdentityTokenVerifier;
 import org.sopt.aepisode.auth.service.SocialTokenVerifier;
 import org.springframework.boot.context.properties.bind.validation.BindValidationException;
@@ -18,6 +23,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 
 class AppleConfigTest {
 
+	private static String testPrivateKey;
+
 	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
 			.withInitializer(context -> {
 				MutablePropertySources propertySources = context.getEnvironment().getPropertySources();
@@ -27,6 +34,15 @@ class AppleConfigTest {
 			})
 			.withUserConfiguration(AppleConfig.class);
 
+	@BeforeAll
+	static void generateTestPrivateKey() throws GeneralSecurityException {
+		KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+		generator.initialize(new ECGenParameterSpec("secp256r1"));
+		testPrivateKey = "-----BEGIN PRIVATE KEY-----\\n"
+				+ Base64.getEncoder().encodeToString(generator.generateKeyPair().getPrivate().getEncoded())
+				+ "\\n-----END PRIVATE KEY-----";
+	}
+
 	@Test
 	void Apple_로그인_설정이_없으면_Apple_로그인이_비활성화된다() {
 		contextRunner.run(context -> {
@@ -34,6 +50,7 @@ class AppleConfigTest {
 			assertThat(context).doesNotHaveBean(AppleProperties.class);
 			assertThat(context).doesNotHaveBean(AppleIdentityTokenVerifier.class);
 			assertThat(context).doesNotHaveBean(SocialTokenVerifier.class);
+			assertThat(context).doesNotHaveBean(AppleClientSecretGenerator.class);
 		});
 	}
 
@@ -45,6 +62,7 @@ class AppleConfigTest {
 					assertThat(context).doesNotHaveBean(AppleProperties.class);
 					assertThat(context).doesNotHaveBean(AppleIdentityTokenVerifier.class);
 					assertThat(context).doesNotHaveBean(SocialTokenVerifier.class);
+					assertThat(context).doesNotHaveBean(AppleClientSecretGenerator.class);
 				});
 	}
 
@@ -54,12 +72,13 @@ class AppleConfigTest {
 			assertThat(context).hasSingleBean(AppleProperties.class);
 			assertThat(context).hasSingleBean(AppleIdentityTokenVerifier.class);
 			assertThat(context).hasSingleBean(SocialTokenVerifier.class);
+			assertThat(context).hasSingleBean(AppleClientSecretGenerator.class);
 			assertThat(context.getBean(SocialTokenVerifier.class).provider()).isEqualTo(SocialProvider.APPLE);
 			AppleProperties properties = context.getBean(AppleProperties.class);
 			assertThat(properties.getClientId()).isEqualTo("org.sopt.aepisode.test");
 			assertThat(properties.getTeamId()).isEqualTo("test-team-id");
 			assertThat(properties.getKeyId()).isEqualTo("test-key-id");
-			assertThat(properties.getPrivateKey()).isEqualTo("test-private-key");
+			assertThat(testPrivateKey.equals(properties.getPrivateKey())).isTrue();
 		});
 	}
 
@@ -71,6 +90,16 @@ class AppleConfigTest {
 				.run(context -> {
 					assertThat(context).hasSingleBean(AppleIdentityTokenVerifier.class);
 					assertThat(context).hasSingleBean(JwtDecoder.class);
+				});
+	}
+
+	@Test
+	void Apple_로그인을_활성화하고_잘못된_개인_키를_설정하면_컨텍스트_시작에_실패한다() {
+		withAppleCredentials().withPropertyValues("APPLE_PRIVATE_KEY=invalid-key")
+				.run(context -> {
+					assertThat(context).hasFailed();
+					assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(IllegalArgumentException.class)
+							.hasStackTraceContaining("APPLE_PRIVATE_KEY");
 				});
 	}
 
@@ -101,7 +130,7 @@ class AppleConfigTest {
 				"APPLE_CLIENT_ID=org.sopt.aepisode.test",
 				"APPLE_TEAM_ID=test-team-id",
 				"APPLE_KEY_ID=test-key-id",
-				"APPLE_PRIVATE_KEY=test-private-key"
+				"APPLE_PRIVATE_KEY=" + testPrivateKey
 		);
 	}
 }
