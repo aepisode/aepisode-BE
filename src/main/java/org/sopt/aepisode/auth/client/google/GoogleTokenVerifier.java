@@ -9,6 +9,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import lombok.extern.slf4j.Slf4j;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
@@ -23,11 +24,13 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+@Slf4j
 @Component
 public class GoogleTokenVerifier implements SocialTokenVerifier {
 
@@ -81,6 +84,10 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 			return googleJwtDecoder.decode(idToken);
 		} catch (BadJwtException exception) {
 			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
+		} catch (JwtException exception) {
+			// BadJwtException이 아니면 토큰이 아니라 공개키를 얻지 못한 문제다. 401로 답하면 정상 사용자의 토큰을 잘못됐다고 알리게 된다.
+			logKeyFailure(rootCause(exception));
+			throw new BusinessException(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR);
 		}
 	}
 
@@ -116,5 +123,17 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 		} catch (MalformedURLException exception) {
 			throw new IllegalArgumentException("Google 공개키 주소가 올바르지 않습니다.", exception);
 		}
+	}
+
+	private static void logKeyFailure(Throwable cause) {
+		log.warn("Google public key is unavailable: {}", cause.getClass().getSimpleName());
+	}
+
+	private static Throwable rootCause(Throwable throwable) {
+		Throwable cause = throwable;
+		while (cause.getCause() != null) {
+			cause = cause.getCause();
+		}
+		return cause;
 	}
 }
