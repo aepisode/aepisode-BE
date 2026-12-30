@@ -1,0 +1,301 @@
+socialLogin:
+  post:
+    tags: [auth]
+    operationId: socialLogin
+    summary: 소셜 로그인
+    description: |
+      Apple 또는 Google로 로그인한다. 처음이면 회원을 만든다.
+
+      - 앱이 Apple 또는 Google에서 받은 identityToken을 보낸다.
+      - 서버가 토큰의 서명, 발급자, 대상 앱, 만료 시간을 확인한다. Apple은 nonce도 확인한다.
+      - 처음 온 사용자면 회원을 만들고 바로 별 1개를 준다. 이미 있으면 기존 회원으로 로그인한다.
+      - 로그인한 계정의 이메일을 저장한다. Apple은 첫 로그인 때만 이메일을 주므로 그때 저장한다. Apple의 가려진 이메일도 그대로 저장한다.
+      - 액세스 토큰과 리프레시 토큰을 준다. 앱은 onboardingStep을 보고 약관, 이메일, 아이 정보, 홈 중 알맞은 화면으로 이동한다.
+
+      **바뀔 수 있음:** nonce를 언제부터 필수로 받을지는 아직 정하지 않았다.
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/schemas/SocialLoginRequest'
+          example:
+            provider: APPLE
+            identityToken: eyJraWQiOi...
+            authorizationCode: c1a2b3...
+            nonce: n-0S6_WzA2Mj
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/SocialLoginResponse'
+            example:
+              success: true
+              data:
+                accessToken: eyJhbGciOi...
+                refreshToken: eyJhbGciOi...
+                isNewUser: true
+                onboardingStep: TERMS
+              error: null
+      '400':
+        description: 요청 값이 올바르지 않음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              COMMON_400_002:
+                summary: 지원하지 않는 provider
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: COMMON_400_002
+                    message: 입력값이 올바르지 않습니다.
+                    errorMessage: null
+      '401':
+        description: 인증 실패
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              AUTH_401_004:
+                summary: 소셜 토큰이 잘못됐거나 만료됨
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: AUTH_401_004
+                    message: 인증 정보가 올바르지 않습니다.
+                    errorMessage: null
+      '502':
+        description: 외부 서버 장애
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              AUTH_502_001:
+                summary: Apple 또는 Google 서버 장애
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: AUTH_502_001
+                    message: 소셜 로그인 서버와 연결하지 못했습니다.
+                    errorMessage: null
+
+tokenRefresh:
+  post:
+    tags: [auth]
+    operationId: refreshToken
+    summary: 토큰 재발급
+    description: |
+      만료된 액세스 토큰을 새로 받는다.
+
+      - 리프레시 토큰이 저장된 값과 같은지, 만료되지 않았는지 확인한다.
+      - 새 액세스 토큰과 새 리프레시 토큰을 주고, 쓴 리프레시 토큰은 폐기한다.
+      - 응답을 못 받아 30초 안에 같은 refreshToken과 requestId로 다시 보내면 새 토큰을 준다. 그 밖에 이미 폐기한 토큰이 다시 오면 도난으로 보고 그 로그인을 끊는다.
+      - 401이 오면 앱은 로그인 화면으로 이동한다.
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/schemas/RefreshTokenRequest'
+          example:
+            refreshToken: eyJhbGciOi...
+            requestId: 7f3c1a52-0c1e-4f0a-9a55-1f6f0a2f7d11
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/RefreshTokenResponse'
+            example:
+              success: true
+              data:
+                accessToken: eyJhbGciOi...
+                refreshToken: eyJhbGciOi...
+                onboardingStep: DONE
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        description: 인증 실패
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              AUTH_401_005:
+                summary: 리프레시 토큰이 만료, 폐기됐거나 잘못됨
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: AUTH_401_005
+                    message: 재발급 토큰이 유효하지 않습니다.
+                    errorMessage: null
+
+logout:
+  post:
+    tags: [auth]
+    operationId: logout
+    summary: 로그아웃
+    description: |
+      이 기기의 로그인을 끊는다.
+
+      - 보낸 리프레시 토큰을 폐기한다.
+      - 이미 폐기된 토큰이어도 성공으로 답한다.
+      - 동화와 아이 정보는 지우지 않는다.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/schemas/LogoutRequest'
+          example:
+            refreshToken: eyJhbGciOi...
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/LogoutResponse'
+            example:
+              success: true
+              data: null
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+
+schemas:
+  SocialLoginRequest:
+    type: object
+    required: [provider, identityToken]
+    properties:
+      provider:
+        type: string
+        enum: [APPLE, GOOGLE]
+        description: APPLE(iOS) 또는 GOOGLE(Android)
+        example: APPLE
+      identityToken:
+        type: string
+        description: 소셜 로그인에서 받은 토큰
+        example: eyJraWQiOi...
+      authorizationCode:
+        type: string
+        nullable: true
+        description: Apple만 필수. 탈퇴할 때 Apple 연결을 끊는 데 쓴다
+        example: c1a2b3...
+      nonce:
+        type: string
+        nullable: true
+        description: Apple에서만 쓴다. 토큰 재사용을 막는 값
+        example: n-0S6_WzA2Mj
+  SocialLoginResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [accessToken, refreshToken, isNewUser, onboardingStep]
+        properties:
+          accessToken:
+            type: string
+            description: API 호출에 쓰는 토큰
+            example: eyJhbGciOi...
+          refreshToken:
+            type: string
+            description: 액세스 토큰을 다시 받는 토큰
+            example: eyJhbGciOi...
+          isNewUser:
+            type: boolean
+            description: 이번에 새로 가입했는지
+            example: true
+          onboardingStep:
+            type: string
+            enum: [TERMS, GUARDIAN_EMAIL, CHILD, DONE]
+            description: 남은 가입 단계. TERMS(약관 동의), GUARDIAN_EMAIL(보호자 이메일), CHILD(아이 정보), DONE(가입 완료)
+            example: TERMS
+      error:
+        type: object
+        nullable: true
+        example: null
+  RefreshTokenRequest:
+    type: object
+    required: [refreshToken, requestId]
+    properties:
+      refreshToken:
+        type: string
+        description: 가지고 있던 리프레시 토큰
+        example: eyJhbGciOi...
+      requestId:
+        type: string
+        format: uuid
+        description: 재발급 요청 ID. 앱이 재발급할 때 한 번 만들고, 재전송할 때 같은 값을 쓴다
+        example: 7f3c1a52-0c1e-4f0a-9a55-1f6f0a2f7d11
+  RefreshTokenResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [accessToken, refreshToken, onboardingStep]
+        properties:
+          accessToken:
+            type: string
+            description: 새 액세스 토큰
+            example: eyJhbGciOi...
+          refreshToken:
+            type: string
+            description: 새 리프레시 토큰. 앱은 이 값으로 바꿔 저장한다
+            example: eyJhbGciOi...
+          onboardingStep:
+            type: string
+            enum: [TERMS, GUARDIAN_EMAIL, CHILD, DONE]
+            description: 남은 가입 단계. TERMS(약관 동의), GUARDIAN_EMAIL(보호자 이메일), CHILD(아이 정보), DONE(가입 완료)
+            example: DONE
+      error:
+        type: object
+        nullable: true
+        example: null
+  LogoutRequest:
+    type: object
+    required: [refreshToken]
+    properties:
+      refreshToken:
+        type: string
+        description: 폐기할 리프레시 토큰
+        example: eyJhbGciOi...
+  LogoutResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        nullable: true
+        example: null
+      error:
+        type: object
+        nullable: true
+        example: null

@@ -138,8 +138,8 @@ class SecurityConfigTest {
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
 				.andExpect(jsonPath("$.success").value(false))
 				.andExpect(jsonPath("$.data").value(nullValue()))
-				.andExpect(jsonPath("$.error.code").value("AUTH_401_008"))
-				.andExpect(jsonPath("$.error.message").value("로그인이 필요합니다."))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_002"))
+				.andExpect(jsonPath("$.error.message").value("토큰이 필요합니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()))
 				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
 	}
@@ -161,19 +161,21 @@ class SecurityConfigTest {
 	void HTTP_Basic_인증_정보로_보호된_경로를_요청하면_차단된다() throws Exception {
 		mockMvc.perform(get("/api/security-probe").with(httpBasic("test", "test")))
 				.andExpect(status().isUnauthorized())
-				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"));
+				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_002"));
 	}
 
-	@Test
-	void 임의의_Bearer_토큰으로_보호된_경로를_요청하면_차단된다() throws Exception {
-		mockMvc.perform(get("/api/security-probe").header(HttpHeaders.AUTHORIZATION, "Bearer test-token"))
+	@ParameterizedTest
+	@ValueSource(strings = {"Bearer test-token", "Bearer", "Bearer invalid token"})
+	void 유효하지_않은_Bearer_인증_정보로_보호된_경로를_요청하면_차단된다(String authorization) throws Exception {
+		mockMvc.perform(get("/api/security-probe").header(HttpHeaders.AUTHORIZATION, authorization))
 				.andExpect(status().isUnauthorized())
 				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
 				.andExpect(jsonPath("$.success").value(false))
 				.andExpect(jsonPath("$.data").value(nullValue()))
-				.andExpect(jsonPath("$.error.code").value("AUTH_401_008"))
-				.andExpect(jsonPath("$.error.message").value("로그인이 필요합니다."))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_001"))
+				.andExpect(jsonPath("$.error.message").value("유효하지 않은 토큰입니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
 		verifyNoInteractions(authSessionRepository);
 	}
@@ -263,7 +265,7 @@ class SecurityConfigTest {
 				.expiresAt(now.minusSeconds(120))
 				.build());
 
-		assertAuthenticationFailure(token);
+		assertTokenFailure(token, "AUTH_401_000", "토큰이 만료되었습니다.");
 		verifyNoInteractions(authSessionRepository);
 	}
 
@@ -285,6 +287,34 @@ class SecurityConfigTest {
 	}
 
 	@Test
+	void 만료되어도_발급자가_다른_Access_Token은_유효하지_않은_토큰_에러를_반환한다() throws Exception {
+		Instant now = Instant.now();
+		String token = encodeToken(validClaims()
+				.issuer("other-issuer")
+				.issuedAt(now.minusSeconds(180))
+				.expiresAt(now.minusSeconds(120))
+				.build());
+
+		assertTokenFailure(token, "AUTH_401_001", "유효하지 않은 토큰입니다.");
+		verifyNoInteractions(authSessionRepository);
+	}
+
+	@Test
+	void 만료되어도_서명이_변조된_Access_Token은_유효하지_않은_토큰_에러를_반환한다() throws Exception {
+		Instant now = Instant.now();
+		String token = encodeToken(validClaims()
+				.issuedAt(now.minusSeconds(180))
+				.expiresAt(now.minusSeconds(120))
+				.build());
+		int signatureIndex = token.lastIndexOf('.') + 1;
+		char replacement = token.charAt(signatureIndex) == 'A' ? 'B' : 'A';
+		String tampered = token.substring(0, signatureIndex) + replacement + token.substring(signatureIndex + 1);
+
+		assertTokenFailure(tampered, "AUTH_401_001", "유효하지 않은 토큰입니다.");
+		verifyNoInteractions(authSessionRepository);
+	}
+
+	@Test
 	void JWT가_아닌_인증으로_사용자_조회_요청을_하면_공통_인증_실패_응답을_반환한다() throws Exception {
 		mockMvc.perform(get("/api/security-principal").with(user("test-user")))
 				.andExpect(status().isUnauthorized())
@@ -298,7 +328,7 @@ class SecurityConfigTest {
 	}
 
 	@Test
-	void 발급자가_다른_Access_Token으로_요청하면_공통_인증_실패_응답을_반환한다() throws Exception {
+	void 발급자가_다른_Access_Token으로_요청하면_유효하지_않은_토큰_에러를_반환한다() throws Exception {
 		String token = encodeToken(validClaims().issuer("other-issuer").build());
 
 		mockMvc.perform(get("/api/security-principal").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
@@ -307,8 +337,8 @@ class SecurityConfigTest {
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
 				.andExpect(jsonPath("$.success").value(false))
 				.andExpect(jsonPath("$.data").value(nullValue()))
-				.andExpect(jsonPath("$.error.code").value("AUTH_401_008"))
-				.andExpect(jsonPath("$.error.message").value("로그인이 필요합니다."))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_001"))
+				.andExpect(jsonPath("$.error.message").value("유효하지 않은 토큰입니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()))
 				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
 		verifyNoInteractions(authSessionRepository);
@@ -324,7 +354,7 @@ class SecurityConfigTest {
 				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
 				.andExpect(jsonPath("$.success").value(false))
 				.andExpect(jsonPath("$.data").value(nullValue()))
-				.andExpect(jsonPath("$.error.code").value("AUTH_401_008"))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_001"))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
 		verifyNoInteractions(authSessionRepository);
 	}
@@ -339,8 +369,8 @@ class SecurityConfigTest {
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
 				.andExpect(jsonPath("$.success").value(false))
 				.andExpect(jsonPath("$.data").value(nullValue()))
-				.andExpect(jsonPath("$.error.code").value("AUTH_401_008"))
-				.andExpect(jsonPath("$.error.message").value("로그인이 필요합니다."))
+				.andExpect(jsonPath("$.error.code").value("AUTH_401_001"))
+				.andExpect(jsonPath("$.error.message").value("유효하지 않은 토큰입니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
 		verifyNoInteractions(authSessionRepository);
 	}
@@ -398,14 +428,18 @@ class SecurityConfigTest {
 	}
 
 	private void assertAuthenticationFailure(String token) throws Exception {
+		assertTokenFailure(token, "AUTH_401_001", "유효하지 않은 토큰입니다.");
+	}
+
+	private void assertTokenFailure(String token, String code, String message) throws Exception {
 		mockMvc.perform(get("/api/security-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
 				.andExpect(status().isUnauthorized())
 				.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
 				.andExpect(jsonPath("$.success").value(false))
 				.andExpect(jsonPath("$.data").value(nullValue()))
-				.andExpect(jsonPath("$.error.code").value("AUTH_401_008"))
-				.andExpect(jsonPath("$.error.message").value("로그인이 필요합니다."))
+				.andExpect(jsonPath("$.error.code").value(code))
+				.andExpect(jsonPath("$.error.message").value(message))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
 	}
 

@@ -1,17 +1,25 @@
 package org.sopt.aepisode.auth.config;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtAudienceValidator;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
@@ -65,9 +73,6 @@ public class JwtConfig {
 				.validateType(false)
 				.build();
 
-		JwtTimestampValidator timestampValidator = new JwtTimestampValidator(CLOCK_SKEW);
-		timestampValidator.setAllowEmptyExpiryClaim(false);
-
 		MappedJwtClaimSetConverter claimSetConverter = MappedJwtClaimSetConverter.withDefaults(Map.of());
 		decoder.setClaimSetConverter(claims -> {
 			Map<String, Object> convertedClaims = claimSetConverter.convert(claims);
@@ -81,17 +86,35 @@ public class JwtConfig {
 		// 기본 JWT 유형 대신 Access Token 유형을 명시적으로 검증한다.
 		JwtTypeValidator typeValidator = new JwtTypeValidator("at+jwt");
 		typeValidator.setAllowEmpty(false);
-		decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(List.of(
-				timestampValidator,
+		List<OAuth2TokenValidator<Jwt>> claimValidators = List.of(
 				typeValidator,
 				new JwtClaimValidator<Instant>(JwtClaimNames.IAT, this::isValidIssuedAt),
 				new JwtIssuerValidator(issuer),
 				new JwtAudienceValidator(audience),
 				new JwtClaimValidator<Object>(JwtClaimNames.SUB, this::isValidUserId),
 				new JwtClaimValidator<Object>("sid", this::isValidSessionId)
-		)));
+		);
+		decoder.setJwtValidator(jwt -> validateToken(jwt, claimValidators));
 
 		return decoder;
+	}
+
+	private OAuth2TokenValidatorResult validateToken(Jwt jwt, List<OAuth2TokenValidator<Jwt>> claimValidators) {
+		Instant now = Instant.now();
+		JwtTimestampValidator timestampValidator = new JwtTimestampValidator(CLOCK_SKEW);
+		timestampValidator.setAllowEmptyExpiryClaim(false);
+		timestampValidator.setClock(Clock.fixed(now, ZoneOffset.UTC));
+
+		List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>(claimValidators);
+		validators.add(timestampValidator);
+		OAuth2TokenValidatorResult result = JwtValidators.createDefaultWithValidators(validators).validate(jwt);
+
+		if (result.getErrors().size() == 1
+				&& jwt.getExpiresAt() != null && now.minus(CLOCK_SKEW).isAfter(jwt.getExpiresAt())
+				&& (jwt.getNotBefore() == null || !now.plus(CLOCK_SKEW).isBefore(jwt.getNotBefore()))) {
+			return OAuth2TokenValidatorResult.failure(new OAuth2Error(AuthErrorCode.TOKEN_EXPIRED.getCode()));
+		}
+		return result;
 	}
 
 	private boolean isValidIssuedAt(Instant issuedAt) {

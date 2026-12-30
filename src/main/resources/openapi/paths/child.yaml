@@ -1,0 +1,369 @@
+children:
+  post:
+    tags: [child]
+    operationId: createChild
+    summary: 아이 등록
+    description: |
+      아이 정보를 등록하고 가입을 끝낸다.
+
+      - 보호자 이메일 단계를 마쳤는지 확인한다.
+      - 아이 정보를 저장한다. 보호자 이름은 '{아이 이름} 보호자'로 보여주고, 고칠 수 없다.
+      - 가입 단계를 DONE으로 바꾼다. 출생연도는 2018년~2023년만 받는다.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/schemas/CreateChildRequest'
+          example:
+            name: 하준
+            birthYear: 2021
+            birthMonth: 5
+            gender: MALE
+    responses:
+      '201':
+        description: 만들어짐
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/CreateChildResponse'
+            example:
+              success: true
+              data:
+                childId: 10
+                name: 하준
+                birthYear: 2021
+                birthMonth: 5
+                gender: MALE
+                onboardingStep: DONE
+              error: null
+      '400':
+        description: 요청 값이 올바르지 않음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              COMMON_400_002:
+                summary: 이름이 비었거나 10자를 넘거나, 출생연도가 2018년~2023년이 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: COMMON_400_002
+                    message: 입력값이 올바르지 않습니다.
+                    errorMessage: null
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '409':
+        description: 요청을 처리할 수 없는 상태
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              CHILD_409_002:
+                summary: 앞 단계를 끝내지 않음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: CHILD_409_002
+                    message: 보호자 동의를 먼저 진행해 주세요.
+                    errorMessage: null
+              CHILD_409_001:
+                summary: 이미 아이를 등록함
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: CHILD_409_001
+                    message: 아이는 1명만 등록할 수 있습니다.
+                    errorMessage: null
+
+myChild:
+  get:
+    tags: [child]
+    operationId: getMyChild
+    summary: 아이 정보 조회
+    description: |
+      등록한 아이 정보를 가져온다.
+
+      - 로그인한 보호자의 아이 정보를 준다.
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetMyChildResponse'
+            example:
+              success: true
+              data:
+                childId: 10
+                name: 하준
+                birthYear: 2021
+                birthMonth: 5
+                gender: MALE
+              error: null
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              CHILD_404_001:
+                summary: 등록한 아이가 없음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: CHILD_404_001
+                    message: 등록된 아이 정보가 없습니다.
+                    errorMessage: null
+  patch:
+    tags: [child]
+    operationId: updateMyChild
+    summary: 아이 정보 수정
+    description: |
+      아이 정보를 고친다.
+
+      - 보낸 항목만 바꾼다. 최소 1개는 보내야 한다. 출생연도는 2018년~2023년만 받는다.
+      - 바꾼 내용은 다음에 만드는 동화부터 적용한다. 이미 만든 동화는 바뀌지 않는다.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/schemas/UpdateMyChildRequest'
+          example:
+            name: 준이
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/UpdateMyChildResponse'
+            example:
+              success: true
+              data:
+                childId: 10
+                name: 준이
+                birthYear: 2021
+                birthMonth: 5
+                gender: MALE
+              error: null
+      '400':
+        description: 요청 값이 올바르지 않음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              COMMON_400_002:
+                summary: 이름이 비었거나 10자를 넘거나, 출생연도가 2018년~2023년이 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: COMMON_400_002
+                    message: 입력값이 올바르지 않습니다.
+                    errorMessage: null
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              CHILD_404_001:
+                summary: 등록한 아이가 없음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: CHILD_404_001
+                    message: 등록된 아이 정보가 없습니다.
+                    errorMessage: null
+
+schemas:
+  CreateChildRequest:
+    type: object
+    required: [name, birthYear, birthMonth, gender]
+    properties:
+      name:
+        type: string
+        minLength: 1
+        maxLength: 10
+        description: 동화에서 부를 이름 또는 별명. 1~10자
+        example: 하준
+      birthYear:
+        type: integer
+        minimum: 2018
+        maximum: 2023
+        description: 출생연도
+        example: 2021
+      birthMonth:
+        type: integer
+        minimum: 1
+        maximum: 12
+        description: 출생월. 1~12
+        example: 5
+      gender:
+        type: string
+        enum: [FEMALE, MALE]
+        description: FEMALE(여아), MALE(남아)
+        example: MALE
+  CreateChildResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [childId, name, birthYear, birthMonth, gender, onboardingStep]
+        properties:
+          childId:
+            type: integer
+            format: int64
+            description: 아이 ID
+            example: 10
+          name:
+            type: string
+            description: 동화에서 부를 이름 또는 별명
+            example: 하준
+          birthYear:
+            type: integer
+            description: 출생연도
+            example: 2021
+          birthMonth:
+            type: integer
+            description: 출생월. 1~12
+            example: 5
+          gender:
+            type: string
+            enum: [FEMALE, MALE]
+            description: FEMALE(여아), MALE(남아)
+            example: MALE
+          onboardingStep:
+            type: string
+            enum: [TERMS, GUARDIAN_EMAIL, CHILD, DONE]
+            description: 남은 가입 단계. TERMS(약관 동의), GUARDIAN_EMAIL(보호자 이메일), CHILD(아이 정보), DONE(가입 완료)
+            example: DONE
+      error:
+        type: object
+        nullable: true
+        example: null
+  GetMyChildResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [childId, name, birthYear, birthMonth, gender]
+        properties:
+          childId:
+            type: integer
+            format: int64
+            description: 아이 ID
+            example: 10
+          name:
+            type: string
+            description: 동화에서 부를 이름 또는 별명
+            example: 하준
+          birthYear:
+            type: integer
+            description: 출생연도
+            example: 2021
+          birthMonth:
+            type: integer
+            description: 출생월. 1~12
+            example: 5
+          gender:
+            type: string
+            enum: [FEMALE, MALE]
+            description: FEMALE(여아), MALE(남아)
+            example: MALE
+      error:
+        type: object
+        nullable: true
+        example: null
+  UpdateMyChildRequest:
+    type: object
+    properties:
+      name:
+        type: string
+        nullable: true
+        minLength: 1
+        maxLength: 10
+        description: 동화에서 부를 이름 또는 별명. 1~10자
+        example: 하준
+      birthYear:
+        type: integer
+        nullable: true
+        minimum: 2018
+        maximum: 2023
+        description: 출생연도
+        example: 2021
+      birthMonth:
+        type: integer
+        nullable: true
+        minimum: 1
+        maximum: 12
+        description: 출생월. 1~12
+        example: 5
+      gender:
+        type: string
+        enum: [FEMALE, MALE, null]
+        nullable: true
+        description: FEMALE(여아), MALE(남아)
+        example: MALE
+    minProperties: 1
+  UpdateMyChildResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [childId, name, birthYear, birthMonth, gender]
+        properties:
+          childId:
+            type: integer
+            format: int64
+            description: 아이 ID
+            example: 10
+          name:
+            type: string
+            description: 동화에서 부를 이름 또는 별명
+            example: 하준
+          birthYear:
+            type: integer
+            description: 출생연도
+            example: 2021
+          birthMonth:
+            type: integer
+            description: 출생월. 1~12
+            example: 5
+          gender:
+            type: string
+            enum: [FEMALE, MALE]
+            description: FEMALE(여아), MALE(남아)
+            example: MALE
+      error:
+        type: object
+        nullable: true
+        example: null

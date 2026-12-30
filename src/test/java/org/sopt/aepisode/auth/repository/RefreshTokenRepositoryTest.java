@@ -119,18 +119,50 @@ class RefreshTokenRepositoryTest {
 				.hasMessageContaining("fk_refresh_token_session");
 	}
 
+	@Test
+	void 보호자를_삭제하면_모든_로그인_세션과_Refresh_Token_교체_이력이_함께_삭제된다() {
+		Long guardianId = insertGuardian();
+		UUID firstSessionId = saveSession(guardianId);
+		UUID secondSessionId = saveSession(guardianId);
+		UUID otherSessionId = saveSession();
+		RefreshToken usedToken = saveToken(firstSessionId, generateTokenHash());
+		jdbc.update("UPDATE refresh_token SET status = 'USED', used_at = issued_at WHERE id = ?", usedToken.getId());
+		entityManager.clear();
+		RefreshToken replacement = saveToken(firstSessionId, generateTokenHash());
+		jdbc.update("UPDATE refresh_token SET replaced_by_id = ? WHERE id = ?", replacement.getId(), usedToken.getId());
+		RefreshToken secondToken = saveToken(secondSessionId, generateTokenHash());
+		RefreshToken otherToken = saveToken(otherSessionId, generateTokenHash());
+
+		jdbc.update("DELETE FROM guardian WHERE id = ?", guardianId);
+		entityManager.clear();
+
+		assertThat(sessionRepository.findById(firstSessionId)).isEmpty();
+		assertThat(sessionRepository.findById(secondSessionId)).isEmpty();
+		assertThat(repository.findById(usedToken.getId())).isEmpty();
+		assertThat(repository.findById(replacement.getId())).isEmpty();
+		assertThat(repository.findById(secondToken.getId())).isEmpty();
+		assertThat(sessionRepository.findById(otherSessionId)).isPresent();
+		assertThat(repository.findById(otherToken.getId())).isPresent();
+	}
+
 	private RefreshToken saveToken(UUID sessionId, String tokenHash) {
 		Instant issuedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 		return repository.saveAndFlush(new RefreshToken(sessionId, tokenHash, issuedAt, issuedAt.plus(1, ChronoUnit.HOURS)));
 	}
 
 	private UUID saveSession() {
-		Long guardianId = jdbc.queryForObject("""
+		return saveSession(insertGuardian());
+	}
+
+	private UUID saveSession(Long guardianId) {
+		return sessionRepository.saveAndFlush(new AuthSession(guardianId, Instant.now().plus(1, ChronoUnit.HOURS))).getId();
+	}
+
+	private Long insertGuardian() {
+		return jdbc.queryForObject("""
 				INSERT INTO guardian (provider, subject, status, created_at, updated_at)
 				VALUES ('GOOGLE', ?, 'ACTIVE', now(), now()) RETURNING id
 				""", Long.class, UUID.randomUUID().toString());
-
-		return sessionRepository.saveAndFlush(new AuthSession(guardianId, Instant.now().plus(1, ChronoUnit.HOURS))).getId();
 	}
 
 	private String generateTokenHash() {

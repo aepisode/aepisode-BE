@@ -1,0 +1,663 @@
+stories:
+  post:
+    tags: [story]
+    operationId: createStory
+    summary: 동화 제작 요청
+    description: |
+      별 1개를 쓰고 그림과 음성 만들기를 시작한다.
+
+      - 대본, 동의, 만드는 중인 동화, 별을 확인한다. 이미 동화를 완성한 대본이면 새로 만들지 않고 별도 쓰지 않는다.
+      - 고치지 않은 대본이면 별 1개를 바로 차감하고 제작을 접수한다. 별 차감과 접수는 함께 성공하거나 함께 실패한다.
+      - 직접 고친 대본이면 CHECKING 상태로 접수하고 이야기, 선택지, 결말, 가이드가 서로 맞는지 먼저 확인한다. 통과하면 그때 별을 차감한다. 확인하는 동안 앱은 제작 화면을 보여준다.
+      - 가이드만 맞지 않으면 대본은 두고 가이드만 최대 2번 다시 만든다.
+      - 이야기가 맞지 않으면 REJECTED로 끝내고 별을 차감하지 않는다. 앱은 제작 실패 화면을 보여주고, [다시 만들기]를 누르면 대본 확인 화면으로 간다.
+      - 제작에 실패한 대본도 다시 요청할 수 있다. [다시 만들기]를 누르면 대본 확인 화면으로 가고, 거기서 이 API를 부른다. 별 1개를 새로 쓰고, 또 실패하면 이번에 쓴 별도 돌려준다. 고치지 않은 장면의 그림과 음성은 다시 쓴다.
+      - 같은 Idempotency-Key로 다시 오면 처음 만든 동화를 그대로 돌려준다.
+      - 서버에서 AI를 꺼 두었으면 접수하지 않고 503(AI_503_001)으로 답한다. 앱은 제작 실패 화면(08)을 보여준다. 별을 쓰지 않고 대본은 그대로 둔다.
+      - 만드는 도중에 AI를 끄면 새 AI 호출을 하지 않고, 다시 시도하지 않은 채 동화를 FAILED로 바꾼다. 이미 차감한 별은 돌려준다.
+    parameters:
+      - $ref: ../common.yaml#/parameters/IdempotencyKey
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/schemas/CreateStoryRequest'
+          example:
+            scriptId: 55
+    responses:
+      '202':
+        description: 접수됨
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/CreateStoryResponse'
+            example:
+              success: true
+              data:
+                storyId: 102
+                status: PROCESSING
+                starBalance: 0
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '403':
+        description: 동의가 필요함
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              CONSENT_403_001:
+                summary: 외부 AI 전송 동의가 없음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: CONSENT_403_001
+                    message: 외부 AI 서비스 정보 전송 동의가 필요합니다.
+                    errorMessage: null
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_404_001:
+                summary: 없는 대본이거나 내 대본이 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_404_001
+                    message: 대본을 찾을 수 없습니다.
+                    errorMessage: null
+      '409':
+        description: 요청을 처리할 수 없는 상태
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              STAR_409_001:
+                summary: 별이 없음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: STAR_409_001
+                    message: 사용할 수 있는 별이 없습니다.
+                    errorMessage: null
+              STORY_409_001:
+                summary: 이미 만들고 있는 동화가 있음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: STORY_409_001
+                    message: 이미 만들고 있는 동화가 있습니다.
+                    errorMessage: null
+              STORY_409_002:
+                summary: 완성되지 않은 대본
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: STORY_409_002
+                    message: 대본이 아직 준비되지 않았습니다.
+                    errorMessage: null
+              STORY_409_005:
+                summary: 이미 동화를 완성한 대본
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: STORY_409_005
+                    message: 이미 동화로 만든 대본입니다.
+                    errorMessage: null
+      '503':
+        description: AI를 쓸 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              AI_503_001:
+                summary: 서버에서 AI를 꺼 둠
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: AI_503_001
+                    message: 지금은 동화를 만들 수 없습니다. 잠시 후 다시 시도해 주세요.
+                    errorMessage: null
+  get:
+    tags: [story]
+    operationId: getMyStories
+    summary: 내 동화 목록 조회
+    description: |
+      내가 만든 동화를 최신순으로 가져온다.
+
+      - 완성된 동화만 준다. 만드는 중이거나 실패한 동화는 넣지 않는다.
+      - 만든 동화가 없으면 빈 배열을 준다.
+      - 신고로 숨긴 동화는 넣지 않는다.
+      - 표지는 첫 장면 그림을 쓰되 따로 저장한 표지 이미지 주소를 준다.
+    parameters:
+      - $ref: ../common.yaml#/parameters/Cursor
+      - $ref: ../common.yaml#/parameters/Size
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetMyStoriesResponse'
+            example:
+              success: true
+              data:
+                stories:
+                  - storyId: 101
+                    title: 솔이와 톡 쏘는 치약
+                    coverImageUrl: https://.../cover.webp
+                    topic: 양치 습관
+                    guideAvailable: true
+                    createdAt: '2026-12-28T15:45:00+09:00'
+                nextCursor: null
+                hasNext: false
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+
+storyProduction:
+  get:
+    tags: [story]
+    operationId: getStoryProduction
+    summary: 제작 상태 조회
+    description: |
+      동화가 어디까지 만들어졌는지 확인한다.
+
+      - 앱은 제작 상태 화면에서 5초마다 확인한다. 화면을 나가도 제작은 계속된다.
+      - 그림이나 음성이 실패하면 실패한 부분만 최대 2번 다시 시도한다.
+      - 그래도 안 되면 FAILED로 바꾸고 별 1개를 돌려준다. 제작 요청마다 한 번만 돌려준다. 자정이 지난 뒤 실패해도 남은 별에 1개를 더 돌려준다.
+      - 실패 화면의 [다시 만들기]는 바로 제작하지 않고 scriptId의 대본 확인 화면으로 이동한다.
+      - 인터넷이 끊겼다가 돌아오면 새로 요청하지 않고 이 API를 먼저 부른다.
+      - 만드는 도중에 서버에서 AI를 끄면 다시 시도하지 않고 FAILED로 바꾼다. 이미 차감한 별은 돌려준다.
+    parameters:
+      - name: storyId
+        in: path
+        required: true
+        description: 동화 ID
+        schema:
+          type: integer
+          format: int64
+          example: 101
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetStoryProductionResponse'
+            example:
+              success: true
+              data:
+                storyId: 102
+                scriptId: 55
+                status: PROCESSING
+                step: IMAGE
+                starRefunded: false
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              STORY_404_001:
+                summary: 없는 동화이거나 내 동화가 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: STORY_404_001
+                    message: 동화를 찾을 수 없습니다.
+                    errorMessage: null
+
+recommendedStories:
+  get:
+    tags: [story]
+    operationId: getRecommendedStories
+    summary: 추천 동화 목록 조회
+    description: |
+      미리 만들어 둔 추천 동화를 가져온다.
+
+      - 정해진 순서로 모든 사용자에게 같은 동화 10편을 준다. 숨긴 동화는 넣지 않는다.
+      - 별을 쓰지 않는다. 대화 가이드는 제공하지 않는다.
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetRecommendedStoriesResponse'
+            example:
+              success: true
+              data:
+                stories:
+                  - storyId: 3
+                    title: 하루와 노란 별
+                    coverImageUrl: https://.../cover.webp
+                    topic: 혼자 자기
+              error: null
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+
+storyPlayback:
+  get:
+    tags: [story]
+    operationId: getStoryPlayback
+    summary: 동화 재생 정보 조회
+    description: |
+      재생에 필요한 그림, 음성, 자막, 선택지를 한 번에 가져온다.
+
+      - 내 동화와 추천 동화에 같은 형식을 쓴다. 숨긴 동화는 재생할 수 없고 404로 답한다.
+      - 두 결말을 모두 준다. 멈춤, 이어서 보기, 결말 이동은 앱에서 처리한다.
+      - 그림과 음성 주소는 일정 시간이 지나면 만료된다. 만료되면 이 API를 다시 부른다.
+
+      **바뀔 수 있음:** 선택지 그림(choices[].imageUrl)을 만드는 방식은 아직 정하지 않았다.
+    parameters:
+      - name: storyId
+        in: path
+        required: true
+        description: 동화 ID
+        schema:
+          type: integer
+          format: int64
+          example: 101
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetStoryPlaybackResponse'
+            example:
+              success: true
+              data:
+                storyId: 101
+                title: 솔이와 톡 쏘는 치약
+                type: MINE
+                scenes:
+                  - sceneId: c1
+                    imageUrl: https://.../c1.webp
+                    audioUrl: https://.../c1.mp3
+                    durationMs: 12000
+                    subtitles:
+                      - text: 솔이는 칫솔을 들었어요.
+                        startMs: 0
+                        endMs: 3200
+                choices:
+                  - choiceId: A
+                    label: 이를 닦아요
+                    imageUrl: https://.../a.webp
+                    desirable: true
+                    scenes:
+                      - sceneId: a1
+                        imageUrl: https://.../a1.webp
+                        audioUrl: https://.../a1.mp3
+                        durationMs: 12000
+                        subtitles:
+                          - text: 솔이는 치약을 조금만 짰어요.
+                            startMs: 0
+                            endMs: 3200
+                  - choiceId: B
+                    label: 그냥 자요
+                    imageUrl: https://.../b.webp
+                    desirable: false
+                    scenes:
+                      - sceneId: b1
+                        imageUrl: https://.../b1.webp
+                        audioUrl: https://.../b1.mp3
+                        durationMs: 12000
+                        subtitles:
+                          - text: 솔이는 이불 속으로 쏙 들어갔어요.
+                            startMs: 0
+                            endMs: 3200
+                desirableButtonText: 이를 닦으면 어떻게 될까?
+                urlExpiresAt: '2026-12-28T17:00:00+09:00'
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              STORY_404_001:
+                summary: 없는 동화이거나, 내 동화도 추천 동화도 아니거나, 숨긴 동화
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: STORY_404_001
+                    message: 동화를 찾을 수 없습니다.
+                    errorMessage: null
+      '409':
+        description: 요청을 처리할 수 없는 상태
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              STORY_409_004:
+                summary: 아직 완성되지 않은 동화
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: STORY_409_004
+                    message: 아직 볼 수 없는 동화입니다.
+                    errorMessage: null
+
+schemas:
+  CreateStoryRequest:
+    type: object
+    required: [scriptId]
+    properties:
+      scriptId:
+        type: integer
+        format: int64
+        description: 동화로 만들 대본 ID
+        example: 55
+  CreateStoryResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [storyId, status, starBalance]
+        properties:
+          storyId:
+            type: integer
+            format: int64
+            description: 동화 ID
+            example: 102
+          status:
+            type: string
+            enum: [CHECKING, PROCESSING]
+            description: CHECKING(내용 확인), PROCESSING(제작 중)
+            example: PROCESSING
+          starBalance:
+            type: integer
+            description: 남은 별 개수
+            example: 0
+      error:
+        type: object
+        nullable: true
+        example: null
+  GetStoryProductionResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [storyId, scriptId, status, step, starRefunded]
+        properties:
+          storyId:
+            type: integer
+            format: int64
+            description: 동화 ID
+            example: 102
+          scriptId:
+            type: integer
+            format: int64
+            description: 대본 ID. 실패한 뒤 [다시 만들기]에서 쓴다
+            example: 55
+          status:
+            type: string
+            enum: [CHECKING, PROCESSING, COMPLETED, REJECTED, FAILED]
+            description: CHECKING(내용 확인), PROCESSING(제작 중), COMPLETED(완성), REJECTED(대본 수정 필요), FAILED(실패)
+            example: PROCESSING
+          step:
+            type: string
+            enum: [IMAGE, AUDIO, ENDING, null]
+            nullable: true
+            description: IMAGE(그림), AUDIO(음성), ENDING(두 결말 연결). 제작 중이 아니면 null
+            example: IMAGE
+          starRefunded:
+            type: boolean
+            description: 별을 돌려줬는지. 가장 최근 제작 요청 기준
+            example: false
+      error:
+        type: object
+        nullable: true
+        example: null
+  GetMyStoriesResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [stories, nextCursor, hasNext]
+        properties:
+          stories:
+            type: array
+            description: 동화 목록
+            items:
+              type: object
+              required: [storyId, title, coverImageUrl, topic, guideAvailable, createdAt]
+              properties:
+                storyId:
+                  type: integer
+                  format: int64
+                  description: 동화 ID
+                  example: 101
+                title:
+                  type: string
+                  description: 제목
+                  example: 솔이와 톡 쏘는 치약
+                coverImageUrl:
+                  type: string
+                  nullable: true
+                  description: 표지 그림 주소
+                  example: https://.../cover.webp
+                topic:
+                  type: string
+                  description: 주제
+                  example: 양치 습관
+                guideAvailable:
+                  type: boolean
+                  description: 행동을 고른 기록이 있는지. false면 [함께 나눌 이야기]에서 감상 전 안내를 보여준다
+                  example: true
+                createdAt:
+                  type: string
+                  format: date-time
+                  description: 완성한 시간
+                  example: '2026-12-28T15:45:00+09:00'
+          nextCursor:
+            type: string
+            nullable: true
+            description: 다음 목록의 cursor. 마지막이면 null
+            example: eyJpZCI6ODF9
+          hasNext:
+            type: boolean
+            description: 다음 목록이 있는지
+            example: true
+      error:
+        type: object
+        nullable: true
+        example: null
+  GetRecommendedStoriesResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [stories]
+        properties:
+          stories:
+            type: array
+            description: 추천 동화 목록
+            items:
+              type: object
+              required: [storyId, title, coverImageUrl, topic]
+              properties:
+                storyId:
+                  type: integer
+                  format: int64
+                  description: 동화 ID
+                  example: 101
+                title:
+                  type: string
+                  description: 제목
+                  example: 솔이와 톡 쏘는 치약
+                coverImageUrl:
+                  type: string
+                  nullable: true
+                  description: 표지 그림 주소
+                  example: https://.../cover.webp
+                topic:
+                  type: string
+                  description: 주제
+                  example: 혼자 자기
+      error:
+        type: object
+        nullable: true
+        example: null
+  PlaybackScene:
+    type: object
+    required: [sceneId, imageUrl, audioUrl, durationMs, subtitles]
+    properties:
+      sceneId:
+        type: string
+        description: 장면 ID
+        example: c1
+      imageUrl:
+        type: string
+        description: 그림 주소
+        example: https://.../c1.webp
+      audioUrl:
+        type: string
+        description: 음성 주소
+        example: https://.../c1.mp3
+      durationMs:
+        type: integer
+        description: 음성 길이(1000분의 1초)
+        example: 12000
+      subtitles:
+        type: array
+        description: 문장별 자막 목록
+        items:
+          type: object
+          required: [text, startMs, endMs]
+          properties:
+            text:
+              type: string
+              description: 자막
+              example: 솔이는 칫솔을 들었어요.
+            startMs:
+              type: integer
+              description: 자막이 시작하는 시간
+              example: 0
+            endMs:
+              type: integer
+              description: 자막이 끝나는 시간
+              example: 3200
+  GetStoryPlaybackResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [storyId, title, type, scenes, choices, desirableButtonText, urlExpiresAt]
+        properties:
+          storyId:
+            type: integer
+            format: int64
+            description: 동화 ID
+            example: 101
+          title:
+            type: string
+            description: 제목
+            example: 솔이와 톡 쏘는 치약
+          type:
+            type: string
+            enum: [MINE, RECOMMENDED]
+            description: MINE(내 동화), RECOMMENDED(추천). 추천 동화는 감상 기록과 가이드가 없다
+            example: MINE
+          scenes:
+            type: array
+            description: 공통 이야기. 5장면
+            items:
+              $ref: '#/schemas/PlaybackScene'
+          choices:
+            type: array
+            description: 선택지와 결말 2개
+            items:
+              type: object
+              required: [choiceId, label, imageUrl, desirable, scenes]
+              properties:
+                choiceId:
+                  type: string
+                  enum: [A, B]
+                  description: A 또는 B
+                  example: A
+                label:
+                  type: string
+                  description: 선택지 문장
+                  example: 이를 닦아요
+                imageUrl:
+                  type: string
+                  description: 선택지 그림 주소
+                  example: https://.../a.webp
+                desirable:
+                  type: boolean
+                  description: 바람직한 행동인지
+                  example: true
+                scenes:
+                  type: array
+                  description: 결말 장면. 구조는 scenes와 같다
+                  items:
+                    $ref: '#/schemas/PlaybackScene'
+          desirableButtonText:
+            type: string
+            description: 바람직하지 않은 결말 뒤에 보여줄 버튼 문구
+            example: 이를 닦으면 어떻게 될까?
+          urlExpiresAt:
+            type: string
+            format: date-time
+            description: 그림과 음성 주소가 만료되는 시간
+            example: '2026-12-28T17:00:00+09:00'
+      error:
+        type: object
+        nullable: true
+        example: null

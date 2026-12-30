@@ -1,0 +1,40 @@
+package org.sopt.aepisode.global.config;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import org.junit.jupiter.api.Test;
+import org.sopt.aepisode.auth.config.SecurityConfig;
+import org.sopt.aepisode.auth.service.AuthSessionService;
+import org.sopt.aepisode.auth.service.TokenReissueService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+@WebMvcTest
+@Import(SecurityConfig.class)
+@ActiveProfiles("prod")
+class OpenApiDocsConfigProdTest {
+
+	@Autowired
+	MockMvc mockMvc;
+
+	@MockitoBean
+	private JwtDecoder jwtDecoder;
+
+	@MockitoBean
+	private AuthSessionService authSessionService;
+
+	@MockitoBean
+	private TokenReissueService tokenReissueService;
+
+	@Test
+	void 운영_환경에서는_명세_파일을_볼_수_없다() throws Exception {
+		mockMvc.perform(get("/openapi/openapi.yaml")).andExpect(status().isNotFound());
+		mockMvc.perform(get("/openapi/paths/star.yaml")).andExpect(status().isNotFound());
+	}
+}

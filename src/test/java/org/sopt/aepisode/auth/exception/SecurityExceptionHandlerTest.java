@@ -3,9 +3,11 @@ package org.sopt.aepisode.auth.exception;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -17,6 +19,11 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.CredentialsExpiredException;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
+import org.springframework.security.oauth2.jwt.JwtValidationException;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import tools.jackson.databind.json.JsonMapper;
 
 class SecurityExceptionHandlerTest {
@@ -26,7 +33,10 @@ class SecurityExceptionHandlerTest {
 
 	@ParameterizedTest
 	@MethodSource("authenticationExceptions")
-	void 인증_실패_원인이_달라도_동일한_실패_응답을_반환한다(AuthenticationException exception) throws Exception {
+	void 인증_실패_원인에_따른_실패_응답을_반환한다(
+			AuthenticationException exception,
+			AuthErrorCode expectedError
+	) throws Exception {
 		MockHttpServletRequest request = new MockHttpServletRequest();
 		MockHttpServletResponse response = new MockHttpServletResponse();
 
@@ -44,12 +54,12 @@ class SecurityExceptionHandlerTest {
 				  "success": false,
 				  "data": null,
 				  "error": {
-				    "code": "AUTH_401_008",
-				    "message": "로그인이 필요합니다.",
+				    "code": "%s",
+				    "message": "%s",
 				    "errorMessage": null
 				  }
 				}
-				"""));
+				""".formatted(expectedError.getCode(), expectedError.getMessage())));
 	}
 
 	@Test
@@ -79,11 +89,22 @@ class SecurityExceptionHandlerTest {
 				"""));
 	}
 
-	private static Stream<AuthenticationException> authenticationExceptions() {
+	private static Stream<Arguments> authenticationExceptions() {
+		OAuth2Error expired = new OAuth2Error(AuthErrorCode.TOKEN_EXPIRED.getCode());
+		OAuth2Error invalid = new OAuth2Error(OAuth2ErrorCodes.INVALID_TOKEN);
 		return Stream.of(
-				new InsufficientAuthenticationException("missing credentials"),
-				new BadCredentialsException("invalid credentials"),
-				new CredentialsExpiredException("expired credentials")
+				Arguments.of(new InsufficientAuthenticationException("missing credentials"), AuthErrorCode.TOKEN_REQUIRED),
+				Arguments.of(new InvalidBearerTokenException("invalid token"), AuthErrorCode.TOKEN_INVALID),
+				Arguments.of(new OAuth2AuthenticationException(invalid), AuthErrorCode.TOKEN_INVALID),
+				Arguments.of(new OAuth2AuthenticationException(new OAuth2Error(OAuth2ErrorCodes.INVALID_REQUEST)),
+						AuthErrorCode.TOKEN_INVALID),
+				Arguments.of(new InvalidBearerTokenException("expired token",
+						new JwtValidationException("expired token", List.of(expired))), AuthErrorCode.TOKEN_EXPIRED),
+				Arguments.of(new InvalidBearerTokenException("invalid and expired token",
+						new JwtValidationException("invalid and expired token", List.of(expired, invalid))),
+						AuthErrorCode.TOKEN_INVALID),
+				Arguments.of(new BadCredentialsException("invalid credentials"), AuthErrorCode.INVALID_LOGIN),
+				Arguments.of(new CredentialsExpiredException("expired credentials"), AuthErrorCode.INVALID_LOGIN)
 		);
 	}
 }

@@ -1,0 +1,949 @@
+scripts:
+  post:
+    tags: [script]
+    operationId: createScript
+    summary: 대본 생성 요청
+    description: |
+      고민을 확인하고 AI 대본 만들기를 시작한다.
+
+      - 동의 상태, 별, 글자 수, 전화번호가 있는지 확인한다.
+      - 고민이 아이에게 알맞은 내용인지 AI로 확인한다. 이 확인은 1분에 5번까지 할 수 있다. 알맞지 않으면 앱은 제작 실패 화면을 보여준다.
+      - 통과하면 대본 만들기를 접수하고 바로 202로 답한다. 대본은 1분 안팎이 걸려서 앱은 대본 조회 API로 상태를 확인한다.
+      - 아이 이름, 나이, 성별은 저장된 정보를 쓴다. 별은 쓰지 않는다.
+      - 정상으로 만들었거나 AI에 요청한 뒤 취소하면 하루 횟수를 1번 쓴다. 입력 오류나 서버, AI 장애면 쓰지 않는다.
+      - 새 대본이 완성되면 전에 남아 있던 대본을 지운다. 실패하거나 취소하면 전 대본을 그대로 둔다.
+      - 서버에서 AI를 꺼 두었으면 접수하지 않고 503(AI_503_001)으로 답한다. 앱은 제작 실패 화면(08)을 보여준다. 별과 하루 횟수를 쓰지 않고, 전에 남아 있던 대본은 그대로 둔다.
+      - 대본을 만드는 도중에 AI를 끄면 새 AI 호출을 하지 않고, 다시 시도하지 않은 채 대본을 FAILED로 바꾼다. 하루 횟수는 쓰지 않는다.
+
+      **바뀔 수 있음:** 하루에 만들 수 있는 횟수는 아직 정하지 않았다.
+    parameters:
+      - $ref: ../common.yaml#/parameters/IdempotencyKey
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/schemas/CreateScriptRequest'
+          example:
+            worry: 양치를 너무 싫어해요
+    responses:
+      '202':
+        description: 접수됨
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/CreateScriptResponse'
+            example:
+              success: true
+              data:
+                scriptId: 55
+                status: GENERATING
+              error: null
+      '400':
+        description: 요청 값이 올바르지 않음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              COMMON_400_002:
+                summary: 필수값이 없거나 형식이 틀림
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: COMMON_400_002
+                    message: 입력값이 올바르지 않습니다.
+                    errorMessage: null
+              SCRIPT_400_001:
+                summary: 5자 미만 또는 300자 초과
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_400_001
+                    message: 고민은 5자 이상 300자 이하로 입력해 주세요.
+                    errorMessage: null
+              SCRIPT_400_002:
+                summary: 전화번호가 들어 있음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_400_002
+                    message: 전화번호를 지우고 다시 입력해 주세요.
+                    errorMessage: null
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '403':
+        description: 동의가 필요함
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              CONSENT_403_001:
+                summary: 외부 AI 전송 동의가 없음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: CONSENT_403_001
+                    message: 외부 AI 서비스 정보 전송 동의가 필요합니다.
+                    errorMessage: null
+      '409':
+        description: 요청을 처리할 수 없는 상태
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              STAR_409_001:
+                summary: 별이 없음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: STAR_409_001
+                    message: 사용할 수 있는 별이 없습니다.
+                    errorMessage: null
+              SCRIPT_409_001:
+                summary: 이미 대본을 만드는 중
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_409_001
+                    message: 이미 대본을 만들고 있습니다.
+                    errorMessage: null
+      '422':
+        description: 내용이 알맞지 않음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_422_001:
+                summary: 아이에게 알맞지 않은 고민
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_422_001
+                    message: 고민을 바꿔 주세요.
+                    errorMessage: null
+      '429':
+        description: 요청 횟수를 넘음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_429_001:
+                summary: 고민 확인을 1분에 5번 넘게 요청함
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_429_001
+                    message: 잠시 후 다시 시도해 주세요.
+                    errorMessage: null
+              SCRIPT_429_002:
+                summary: 오늘 만들 수 있는 횟수를 다 씀
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_429_002
+                    message: 오늘 만들 수 있는 대본 횟수를 모두 사용했습니다.
+                    errorMessage: null
+      '503':
+        description: AI를 쓸 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_503_001:
+                summary: 고민을 확인하는 AI 장애
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_503_001
+                    message: 지금은 대본을 만들 수 없습니다. 잠시 후 다시 시도해 주세요.
+                    errorMessage: null
+              AI_503_001:
+                summary: 서버에서 AI를 꺼 둠
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: AI_503_001
+                    message: 지금은 동화를 만들 수 없습니다. 잠시 후 다시 시도해 주세요.
+                    errorMessage: null
+
+script:
+  get:
+    tags: [script]
+    operationId: getScript
+    summary: 대본 조회
+    description: |
+      대본의 상태와 내용을 가져온다.
+
+      - 만드는 중이면 GENERATING과 빈 내용을 준다. 앱은 3초마다 다시 확인한다.
+      - 완성되면 제목, 이야기, 선택지, 결말 2개를 준다.
+      - 실패하면 FAILED를 준다. 고민은 남아 있어서 다시 요청할 수 있다.
+      - 만드는 도중에 서버에서 AI를 끈 대본도 FAILED로 준다. failReason은 AI_ERROR다.
+    parameters:
+      - name: scriptId
+        in: path
+        required: true
+        description: 대본 ID
+        schema:
+          type: integer
+          format: int64
+          example: 55
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetScriptResponse'
+            example:
+              success: true
+              data:
+                scriptId: 55
+                status: READY
+                worry: 양치를 너무 싫어해요
+                title: 솔이와 톡 쏘는 치약
+                scenes:
+                  - sceneId: c1
+                    lines:
+                      - lineId: c1-1
+                        speaker: 내레이터
+                        text: 솔이는 칫솔을 들었어요.
+                choices:
+                  - choiceId: A
+                    label: 이를 닦아요
+                    desirable: true
+                    scenes:
+                      - sceneId: a1
+                        lines:
+                          - lineId: a1-1
+                            speaker: 내레이터
+                            text: 솔이는 치약을 조금만 짰어요.
+                  - choiceId: B
+                    label: 그냥 자요
+                    desirable: false
+                    scenes:
+                      - sceneId: b1
+                        lines:
+                          - lineId: b1-1
+                            speaker: 내레이터
+                            text: 솔이는 이불 속으로 쏙 들어갔어요.
+                edited: false
+                regenerable: true
+                failReason: null
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_404_001:
+                summary: 없는 대본이거나 내 대본이 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_404_001
+                    message: 대본을 찾을 수 없습니다.
+                    errorMessage: null
+  patch:
+    tags: [script]
+    operationId: updateScript
+    summary: 대본 직접 수정
+    description: |
+      제목과 이야기 문장을 고친다.
+
+      - 제목과 공통 이야기 문장만 고칠 수 있다. 선택지와 결말은 고칠 수 없다.
+      - 문장 ID로 글만 바꾼다. 장면이나 문장을 더하거나 뺄 수 없다.
+      - 저장하기 전에 AI로 부적절한 내용이 있는지 확인한다. 문제가 있으면 저장하지 않는다.
+      - 이야기의 앞뒤가 맞는지는 동화 제작을 요청할 때 확인한다. 이때 반려되거나 제작에 실패한 대본도 고칠 수 있다. 고친 뒤에는 동화 제작 요청 API로 다시 만든다.
+      - 서버에서 AI를 꺼 두었으면 503(AI_503_001)으로 답하고 고친 내용을 저장하지 않는다. 앱은 제작 실패 화면(08)을 보여준다. 기존 대본은 그대로 둔다.
+
+      **바뀔 수 있음:** 장면별 글자 수 제한은 아직 정하지 않았다.
+    parameters:
+      - name: scriptId
+        in: path
+        required: true
+        description: 대본 ID
+        schema:
+          type: integer
+          format: int64
+          example: 55
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/schemas/UpdateScriptRequest'
+          example:
+            title: 솔이의 반짝 양치
+            lines:
+              - lineId: c1-1
+                text: 솔이는 칫솔을 꼭 쥐었어요.
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/UpdateScriptResponse'
+            example:
+              success: true
+              data:
+                scriptId: 55
+                status: READY
+                worry: 양치를 너무 싫어해요
+                title: 솔이의 반짝 양치
+                scenes:
+                  - sceneId: c1
+                    lines:
+                      - lineId: c1-1
+                        speaker: 내레이터
+                        text: 솔이는 칫솔을 꼭 쥐었어요.
+                choices:
+                  - choiceId: A
+                    label: 이를 닦아요
+                    desirable: true
+                    scenes:
+                      - sceneId: a1
+                        lines:
+                          - lineId: a1-1
+                            speaker: 내레이터
+                            text: 솔이는 치약을 조금만 짰어요.
+                  - choiceId: B
+                    label: 그냥 자요
+                    desirable: false
+                    scenes:
+                      - sceneId: b1
+                        lines:
+                          - lineId: b1-1
+                            speaker: 내레이터
+                            text: 솔이는 이불 속으로 쏙 들어갔어요.
+                edited: true
+                regenerable: true
+                failReason: null
+              error: null
+      '400':
+        description: 요청 값이 올바르지 않음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              COMMON_400_002:
+                summary: 필수값이 없거나 형식이 틀림
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: COMMON_400_002
+                    message: 입력값이 올바르지 않습니다.
+                    errorMessage: null
+              SCRIPT_400_003:
+                summary: 없는 문장이거나 고칠 수 없는 문장
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_400_003
+                    message: 수정할 수 없는 문장입니다.
+                    errorMessage: null
+              SCRIPT_400_004:
+                summary: 장면 글자 수를 넘음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_400_004
+                    message: 장면의 글자 수를 줄여 주세요.
+                    errorMessage: null
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '403':
+        description: 동의가 필요함
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              CONSENT_403_001:
+                summary: 외부 AI 전송 동의가 없음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: CONSENT_403_001
+                    message: 외부 AI 서비스 정보 전송 동의가 필요합니다.
+                    errorMessage: null
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_404_001:
+                summary: 없는 대본이거나 내 대본이 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_404_001
+                    message: 대본을 찾을 수 없습니다.
+                    errorMessage: null
+      '409':
+        description: 요청을 처리할 수 없는 상태
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_409_002:
+                summary: 대본이나 동화를 만드는 중이거나, 이미 동화를 완성한 대본
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_409_002
+                    message: 지금은 대본을 수정할 수 없습니다.
+                    errorMessage: null
+      '422':
+        description: 내용이 알맞지 않음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_422_002:
+                summary: 부적절한 내용이 있음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_422_002
+                    message: 아이에게 알맞은 내용으로 바꿔 주세요.
+                    errorMessage: null
+      '503':
+        description: AI를 쓸 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_503_001:
+                summary: 내용을 확인하는 AI 장애
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_503_001
+                    message: 지금은 대본을 만들 수 없습니다. 잠시 후 다시 시도해 주세요.
+                    errorMessage: null
+              AI_503_001:
+                summary: 서버에서 AI를 꺼 둠
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: AI_503_001
+                    message: 지금은 동화를 만들 수 없습니다. 잠시 후 다시 시도해 주세요.
+                    errorMessage: null
+  delete:
+    tags: [script]
+    operationId: cancelScript
+    summary: 작성 취소
+    description: |
+      만드는 중인 대본을 취소한다.
+
+      - 대본을 만드는 중에 [작성 취소]를 누르고 [나가기]를 골랐을 때 부른다.
+      - AI 요청을 멈추고 만들던 대본은 저장하지 않는다. 이전 대본이 있으면 그대로 둔다.
+      - 이미 AI에 요청했다면 하루 횟수는 돌려주지 않는다. 별은 바뀌지 않는다.
+      - 완성된 대본은 이 API로 지우지 않는다. 나가도 7일 동안 남는다.
+    parameters:
+      - name: scriptId
+        in: path
+        required: true
+        description: 대본 ID
+        schema:
+          type: integer
+          format: int64
+          example: 55
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/CancelScriptResponse'
+            example:
+              success: true
+              data: null
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_404_001:
+                summary: 없는 대본이거나 내 대본이 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_404_001
+                    message: 대본을 찾을 수 없습니다.
+                    errorMessage: null
+      '409':
+        description: 요청을 처리할 수 없는 상태
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_409_004:
+                summary: 만드는 중인 대본이 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_409_004
+                    message: 만드는 중인 대본만 취소할 수 있습니다.
+                    errorMessage: null
+
+currentScript:
+  get:
+    tags: [script]
+    operationId: getCurrentScript
+    summary: 작성 중인 대본 조회
+    description: |
+      7일 동안 보관한 마지막 대본을 가져온다.
+
+      - 아직 동화로 완성하지 않은 마지막 대본 1개와 그 고민을 준다. 직접 나갔을 때도, 앱이 꺼졌을 때도 남아 있다.
+      - 저장한 수정 내용(edited)과 다시 쓰기를 쓸 수 있는지(regenerable)도 함께 준다.
+      - 대본을 완성하거나 마지막으로 고친 때부터 7일이 지나면 지운다.
+      - 남은 대본이 없으면 script와 expiresAt을 null로 준다. 대본을 만들기 전에 쓴 고민은 보관하지 않는다.
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetCurrentScriptResponse'
+            example:
+              success: true
+              data:
+                script: null
+                expiresAt: null
+              error: null
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+
+scriptRegenerate:
+  post:
+    tags: [script]
+    operationId: regenerateScript
+    summary: 대본 다시 쓰기
+    description: |
+      같은 고민으로 새 대본을 한 번 더 만든다.
+
+      - 같은 고민으로 1번만 할 수 있고, 하루 횟수에 포함한다. 다시 쓴 대본은 regenerable이 false다. 만들기에 실패하면 쓴 것으로 치지 않는다.
+      - 새 대본의 ID를 주고 뒤에서 만든다. 앱은 대본 조회 API로 상태를 확인한다.
+      - 새 대본이 완성되면 이전 대본을 지운다. 실패하면 이전 대본을 그대로 둔다.
+      - 서버에서 AI를 꺼 두었으면 접수하지 않고 503(AI_503_001)으로 답한다. 앱은 제작 실패 화면(08)을 보여준다. 하루 횟수와 다시 쓰기 1번을 쓰지 않고, 이전 대본은 그대로 둔다.
+      - 대본을 만드는 도중에 AI를 끄면 다시 시도하지 않고 새 대본을 FAILED로 바꾼다. 하루 횟수와 다시 쓰기 1번은 쓰지 않은 것으로 하고, 이전 대본은 그대로 둔다.
+
+      **바뀔 수 있음:** 하루에 만들 수 있는 횟수는 아직 정하지 않았다.
+    parameters:
+      - name: scriptId
+        in: path
+        required: true
+        description: 대본 ID
+        schema:
+          type: integer
+          format: int64
+          example: 55
+      - $ref: ../common.yaml#/parameters/IdempotencyKey
+    responses:
+      '202':
+        description: 접수됨
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/RegenerateScriptResponse'
+            example:
+              success: true
+              data:
+                scriptId: 56
+                status: GENERATING
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '403':
+        description: 동의가 필요함
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              CONSENT_403_001:
+                summary: 외부 AI 전송 동의가 없음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: CONSENT_403_001
+                    message: 외부 AI 서비스 정보 전송 동의가 필요합니다.
+                    errorMessage: null
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_404_001:
+                summary: 없는 대본이거나 내 대본이 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_404_001
+                    message: 대본을 찾을 수 없습니다.
+                    errorMessage: null
+      '409':
+        description: 요청을 처리할 수 없는 상태
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_409_003:
+                summary: 이미 다시 쓰기를 사용함
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_409_003
+                    message: 다시 쓰기는 한 번만 할 수 있습니다.
+                    errorMessage: null
+              SCRIPT_409_001:
+                summary: 이미 대본을 만드는 중
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_409_001
+                    message: 이미 대본을 만들고 있습니다.
+                    errorMessage: null
+      '429':
+        description: 요청 횟수를 넘음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              SCRIPT_429_002:
+                summary: 오늘 만들 수 있는 횟수를 다 씀
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: SCRIPT_429_002
+                    message: 오늘 만들 수 있는 대본 횟수를 모두 사용했습니다.
+                    errorMessage: null
+      '503':
+        description: AI를 쓸 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              AI_503_001:
+                summary: 서버에서 AI를 꺼 둠
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: AI_503_001
+                    message: 지금은 동화를 만들 수 없습니다. 잠시 후 다시 시도해 주세요.
+                    errorMessage: null
+
+schemas:
+  CreateScriptRequest:
+    type: object
+    required: [worry]
+    properties:
+      worry:
+        type: string
+        maxLength: 300
+        description: 고민. 공백 제외 5자 이상, 최대 300자
+        example: 양치를 너무 싫어해요
+  CreateScriptResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [scriptId, status]
+        properties:
+          scriptId:
+            type: integer
+            format: int64
+            description: 대본 ID
+            example: 55
+          status:
+            type: string
+            enum: [GENERATING]
+            description: 항상 GENERATING
+            example: GENERATING
+      error:
+        type: object
+        nullable: true
+        example: null
+  Script:
+    type: object
+    required: [scriptId, status, worry, title, scenes, choices, edited, regenerable, failReason]
+    properties:
+      scriptId:
+        type: integer
+        format: int64
+        description: 대본 ID
+        example: 55
+      status:
+        type: string
+        enum: [GENERATING, READY, FAILED]
+        description: GENERATING(만드는 중), READY(완성), FAILED(실패)
+        example: READY
+      worry:
+        type: string
+        description: 입력한 고민
+        example: 양치를 너무 싫어해요
+      title:
+        type: string
+        nullable: true
+        description: 제목. 만드는 중이면 null
+        example: 솔이와 톡 쏘는 치약
+      scenes:
+        type: array
+        nullable: true
+        description: 공통 이야기. 5장면
+        items:
+          $ref: '#/schemas/ScriptScene'
+      choices:
+        type: array
+        nullable: true
+        description: 선택지와 결말 2개. 고칠 수 없다
+        items:
+          type: object
+          required: [choiceId, label, desirable, scenes]
+          properties:
+            choiceId:
+              type: string
+              enum: [A, B]
+              description: A 또는 B
+              example: A
+            label:
+              type: string
+              description: 선택지 문장
+              example: 이를 닦아요
+            desirable:
+              type: boolean
+              description: 바람직한 행동인지
+              example: true
+            scenes:
+              type: array
+              description: 결말 장면 2개. 구조는 scenes와 같다
+              items:
+                $ref: '#/schemas/ScriptScene'
+      edited:
+        type: boolean
+        description: 직접 고친 적이 있는지
+        example: false
+      regenerable:
+        type: boolean
+        description: '[한 번 다시 쓰기]를 쓸 수 있는지'
+        example: true
+      failReason:
+        type: string
+        enum: [AI_ERROR, UNSAFE_CONTENT, null]
+        nullable: true
+        description: 실패 종류. AI_ERROR(AI 장애), UNSAFE_CONTENT(아이에게 알맞지 않은 내용). 실패가 아니면 null
+        example: null
+  ScriptScene:
+    type: object
+    required: [sceneId, lines]
+    properties:
+      sceneId:
+        type: string
+        description: 장면 ID
+        example: c1
+      lines:
+        type: array
+        description: 장면의 문장 목록
+        items:
+          type: object
+          required: [lineId, speaker, text]
+          properties:
+            lineId:
+              type: string
+              description: 문장 ID
+              example: c1-1
+            speaker:
+              type: string
+              description: 말하는 사람 이름. 내레이터는 '내레이터'
+              example: 내레이터
+            text:
+              type: string
+              description: 문장
+              example: 솔이는 칫솔을 들었어요.
+  GetScriptResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        $ref: '#/schemas/Script'
+      error:
+        type: object
+        nullable: true
+        example: null
+  GetCurrentScriptResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [script, expiresAt]
+        properties:
+          script:
+            anyOf:
+              - $ref: '#/schemas/Script'
+              - type: object
+                nullable: true
+                enum: [null]
+            description: 남아 있는 대본. 구조는 대본 조회 API 응답과 같다
+          expiresAt:
+            type: string
+            format: date-time
+            nullable: true
+            description: 대본을 지우는 시간
+            example: '2027-01-04T15:30:00+09:00'
+      error:
+        type: object
+        nullable: true
+        example: null
+  UpdateScriptRequest:
+    type: object
+    properties:
+      title:
+        type: string
+        nullable: true
+        description: 바꿀 제목
+        example: 솔이의 반짝 양치
+      lines:
+        type: array
+        nullable: true
+        description: 바꿀 문장 목록
+        items:
+          type: object
+          required: [lineId, text]
+          properties:
+            lineId:
+              type: string
+              description: 문장 ID
+              example: c1-1
+            text:
+              type: string
+              description: 바꿀 글
+              example: 솔이는 칫솔을 꼭 쥐었어요.
+    minProperties: 1
+  UpdateScriptResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        $ref: '#/schemas/Script'
+      error:
+        type: object
+        nullable: true
+        example: null
+  RegenerateScriptResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [scriptId, status]
+        properties:
+          scriptId:
+            type: integer
+            format: int64
+            description: 새 대본 ID
+            example: 56
+          status:
+            type: string
+            enum: [GENERATING]
+            description: 항상 GENERATING
+            example: GENERATING
+      error:
+        type: object
+        nullable: true
+        example: null
+  CancelScriptResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        nullable: true
+        example: null
+      error:
+        type: object
+        nullable: true
+        example: null

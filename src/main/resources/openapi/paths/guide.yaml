@@ -1,0 +1,279 @@
+guides:
+  get:
+    tags: [guide]
+    operationId: getGuides
+    summary: 전체 대화 가이드 조회
+    description: |
+      행동을 고른 기록을 최신순으로 가져온다.
+
+      - 행동을 고른 기록을 모두 준다. 결말을 다 보지 않고 나가도 준다. 고르기 전에 나가면 기록이 없어서 주지 않는다.
+      - 같은 동화를 여러 번 봤으면 기록마다 따로 준다.
+      - 오늘, 어제 표시는 viewedAt을 보고 앱에서 한국 시간으로 바꾼다.
+      - 내 동화의 기록만 준다. 화면 이름은 '함께 나눌 이야기'다.
+    parameters:
+      - $ref: ../common.yaml#/parameters/Cursor
+      - $ref: ../common.yaml#/parameters/Size
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetGuidesResponse'
+            example:
+              success: true
+              data:
+                guides:
+                  - viewingId: 501
+                    storyId: 101
+                    storyTitle: 솔이와 톡 쏘는 치약
+                    choiceLabel: 그냥 자요
+                    viewedAt: '2026-12-28T20:10:00+09:00'
+                nextCursor: null
+                hasNext: false
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+
+viewingGuide:
+  get:
+    tags: [guide]
+    operationId: getViewingGuide
+    summary: 감상 기록별 가이드 조회
+    description: |
+      방금 본 기록이나 목록에서 고른 기록의 가이드를 가져온다.
+
+      - 처음 고른 행동에 맞는 가이드를 준다.
+      - 가이드는 대본을 만들 때 두 선택 모두 미리 만들어 둔다. 조회할 때 AI를 부르지 않는다.
+    parameters:
+      - name: viewingId
+        in: path
+        required: true
+        description: 감상 기록 ID
+        schema:
+          type: integer
+          format: int64
+          example: 501
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetViewingGuideResponse'
+            example:
+              success: true
+              data:
+                viewingId: 501
+                storyTitle: 솔이와 톡 쏘는 치약
+                choiceLabel: 그냥 자요
+                desirable: false
+                question: 솔이는 왜 양치가 싫었을까?
+                activity: 치약을 콩알만큼 짜서 같이 닦아 보세요.
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              VIEWING_404_001:
+                summary: 없는 기록이거나 내 기록이 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: VIEWING_404_001
+                    message: 감상 기록을 찾을 수 없습니다.
+                    errorMessage: null
+
+storyGuide:
+  get:
+    tags: [guide]
+    operationId: getStoryGuide
+    summary: 동화별 최근 가이드 조회
+    description: |
+      내 동화의 [함께 나눌 이야기] 버튼에서 최근 가이드를 가져온다.
+
+      - 가장 최근에 행동을 고른 기록을 찾아 가이드를 준다. 결말을 끝까지 보지 않아도 된다.
+      - 응답은 감상 기록별 가이드 조회 API와 같다.
+    parameters:
+      - name: storyId
+        in: path
+        required: true
+        description: 동화 ID
+        schema:
+          type: integer
+          format: int64
+          example: 101
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetStoryGuideResponse'
+            example:
+              success: true
+              data:
+                viewingId: 501
+                storyTitle: 솔이와 톡 쏘는 치약
+                choiceLabel: 그냥 자요
+                desirable: false
+                question: 솔이는 왜 양치가 싫었을까?
+                activity: 치약을 콩알만큼 짜서 같이 닦아 보세요.
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+      '404':
+        description: 대상을 찾을 수 없음
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              STORY_404_001:
+                summary: 없는 동화이거나 내 동화가 아님
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: STORY_404_001
+                    message: 동화를 찾을 수 없습니다.
+                    errorMessage: null
+      '409':
+        description: 요청을 처리할 수 없는 상태
+        content:
+          application/json:
+            schema:
+              $ref: ../common.yaml#/schemas/ErrorBody
+            examples:
+              GUIDE_409_001:
+                summary: 행동을 고른 기록이 없음
+                value:
+                  success: false
+                  data: null
+                  error:
+                    code: GUIDE_409_001
+                    message: 아직 선택한 결말이 없습니다.
+                    errorMessage: null
+
+schemas:
+  GetGuidesResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [guides, nextCursor, hasNext]
+        properties:
+          guides:
+            type: array
+            description: 가이드 목록
+            items:
+              type: object
+              required: [viewingId, storyId, storyTitle, choiceLabel, viewedAt]
+              properties:
+                viewingId:
+                  type: integer
+                  format: int64
+                  description: 감상 기록 ID. 감상 기록별 가이드 조회 API에서 쓴다
+                  example: 501
+                storyId:
+                  type: integer
+                  format: int64
+                  description: 동화 ID
+                  example: 101
+                storyTitle:
+                  type: string
+                  description: 동화 제목
+                  example: 솔이와 톡 쏘는 치약
+                choiceLabel:
+                  type: string
+                  description: 처음 고른 행동
+                  example: 그냥 자요
+                viewedAt:
+                  type: string
+                  format: date-time
+                  description: 본 시간. 행동을 고른 때를 기준으로 한다
+                  example: '2026-12-28T20:10:00+09:00'
+          nextCursor:
+            type: string
+            nullable: true
+            description: 다음 목록의 cursor. 마지막이면 null
+            example: eyJpZCI6ODF9
+          hasNext:
+            type: boolean
+            description: 다음 목록이 있는지
+            example: true
+      error:
+        type: object
+        nullable: true
+        example: null
+  Guide:
+    type: object
+    required: [viewingId, storyTitle, choiceLabel, desirable, question, activity]
+    properties:
+      viewingId:
+        type: integer
+        format: int64
+        description: 감상 기록 ID
+        example: 501
+      storyTitle:
+        type: string
+        description: 동화 제목
+        example: 솔이와 톡 쏘는 치약
+      choiceLabel:
+        type: string
+        description: 아이가 처음 고른 행동
+        example: 그냥 자요
+      desirable:
+        type: boolean
+        description: 바람직한 행동인지
+        example: false
+      question:
+        type: string
+        description: 먼저 건넬 질문
+        example: 솔이는 왜 양치가 싫었을까?
+      activity:
+        type: string
+        description: 오늘 함께 할 일
+        example: 치약을 콩알만큼 짜서 같이 닦아 보세요.
+  GetViewingGuideResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        $ref: '#/schemas/Guide'
+      error:
+        type: object
+        nullable: true
+        example: null
+  GetStoryGuideResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        $ref: '#/schemas/Guide'
+      error:
+        type: object
+        nullable: true
+        example: null

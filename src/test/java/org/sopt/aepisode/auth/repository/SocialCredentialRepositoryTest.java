@@ -116,6 +116,34 @@ class SocialCredentialRepositoryTest {
 				.hasMessageContaining("fk_social_credential_guardian");
 	}
 
+	@Test
+	void 보호자를_삭제하면_소셜_인증_정보는_유지되고_보호자_ID만_NULL이_된다() {
+		Long guardianId = insertGuardian(SocialProvider.APPLE);
+		Long anotherDeletedGuardianId = insertGuardian(SocialProvider.APPLE);
+		Long otherGuardianId = insertGuardian(SocialProvider.APPLE);
+		SocialCredential credential = saveCredential(guardianId, SocialProvider.APPLE);
+		SocialCredential anotherCredential = saveCredential(anotherDeletedGuardianId, SocialProvider.APPLE);
+		SocialCredential otherCredential = saveCredential(otherGuardianId, SocialProvider.APPLE);
+
+		jdbc.update("DELETE FROM guardian WHERE id IN (?, ?)", guardianId, anotherDeletedGuardianId);
+		entityManager.clear();
+
+		SocialCredential retained = repository.findById(credential.getId()).orElseThrow();
+		assertThat(retained.getGuardianId()).isNull();
+		assertThat(retained.getProvider()).isEqualTo(SocialProvider.APPLE);
+		assertThat(retained.getEncryptedRefreshToken()).isEqualTo(ENCRYPTED_TOKEN_FIXTURE);
+		assertThat(retained.getStatus()).isEqualTo(TEST_STATUS);
+		assertThat(repository.findById(anotherCredential.getId()).orElseThrow().getGuardianId()).isNull();
+		assertThat(repository.findAllByGuardianId(guardianId)).isEmpty();
+		assertThat(repository.findById(otherCredential.getId()).orElseThrow().getGuardianId()).isEqualTo(otherGuardianId);
+	}
+
+	@Test
+	void 보호자_ID_없이_새로운_소셜_인증_정보를_생성할_수_없다() {
+		assertThatThrownBy(() -> new SocialCredential(null, SocialProvider.APPLE, ENCRYPTED_TOKEN_FIXTURE, TEST_STATUS))
+				.isInstanceOf(NullPointerException.class);
+	}
+
 	private SocialCredential saveCredential(Long guardianId, SocialProvider provider) {
 		return repository.saveAndFlush(
 				new SocialCredential(guardianId, provider, ENCRYPTED_TOKEN_FIXTURE, TEST_STATUS)

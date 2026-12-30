@@ -10,7 +10,7 @@ import org.springframework.http.HttpStatus;
 public enum AuthErrorCode implements ErrorCode {
 	TOKEN_EXPIRED(HttpStatus.UNAUTHORIZED, "AUTH_401_000", "토큰이 만료되었습니다."),
 	TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "AUTH_401_001", "유효하지 않은 토큰입니다."),
-	TOKEN_NOT_FOUND(HttpStatus.UNAUTHORIZED, "AUTH_401_002", "토큰이 존재하지 않습니다."),
+	TOKEN_REQUIRED(HttpStatus.UNAUTHORIZED, "AUTH_401_002", "토큰이 필요합니다."),
 	TOKEN_UNSUPPORTED(HttpStatus.UNAUTHORIZED, "AUTH_401_003", "지원하지 않는 토큰 형식입니다."),
 	INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "AUTH_401_004", "인증 정보가 올바르지 않습니다."),
 	INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "AUTH_401_005", "재발급 토큰이 유효하지 않습니다."),
