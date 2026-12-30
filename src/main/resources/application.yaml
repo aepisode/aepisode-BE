@@ -15,6 +15,11 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  ai:
+    retry:
+      max-attempts: 0
+    openai:
+      max-retries: 0
 
 # 스웨거 화면은 코드가 아니라 명세 파일(resources/openapi)을 보여준다
 springdoc:
