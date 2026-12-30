@@ -63,7 +63,10 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 	public VerifiedSocialUser verify(String idToken, String expectedNonce) {
 		Jwt jwt = decode(idToken);
 		validateNonce(jwt, expectedNonce);
-		return new VerifiedSocialUser(SocialProvider.GOOGLE, jwt.getSubject());
+		// Google이 확인하지 않은 이메일은 다른 사람의 주소일 수 있어 저장 대상으로 넘기지 않는다.
+		boolean emailVerified = Boolean.TRUE.equals(jwt.getClaimAsBoolean("email_verified"));
+		String email = emailVerified ? jwt.getClaimAsString("email") : null;
+		return new VerifiedSocialUser(SocialProvider.GOOGLE, jwt.getSubject(), email);
 	}
 
 	private void validateNonce(Jwt jwt, String expectedNonce) {
