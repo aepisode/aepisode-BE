@@ -87,12 +87,13 @@ class GoogleTokenVerifierTest {
 	}
 
 	@Test
-	void 유효한_Google_토큰이면_사용자_번호를_반환한다() throws JOSEException {
+	void 유효한_Google_토큰이면_사용자_번호와_이메일을_반환한다() throws JOSEException {
 		VerifiedSocialUser user = verifier.verify(validToken(), NONCE);
 
 		assertThat(verifier.provider()).isEqualTo(SocialProvider.GOOGLE);
 		assertThat(user.provider()).isEqualTo(SocialProvider.GOOGLE);
 		assertThat(user.subject()).isEqualTo(SUBJECT);
+		assertThat(user.loginEmail()).isEqualTo(EMAIL);
 	}
 
 	@ParameterizedTest
@@ -109,6 +110,22 @@ class GoogleTokenVerifierTest {
 		String token = token(claims -> claims.audience(clientId));
 
 		assertThat(verifier.verify(token, NONCE).subject()).isEqualTo(SUBJECT);
+	}
+
+	@Test
+	void 이메일이_확인되지_않았으면_이메일_없이_로그인할_수_있다() throws JOSEException {
+		String unverified = token(claims -> claims.claim("email_verified", false));
+		String unknown = token(claims -> claims.claim("email_verified", null));
+
+		assertThat(verifier.verify(unverified, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.GOOGLE, SUBJECT));
+		assertThat(verifier.verify(unknown, NONCE)).isEqualTo(new VerifiedSocialUser(SocialProvider.GOOGLE, SUBJECT));
+	}
+
+	@Test
+	void 이메일이_없는_토큰이어도_로그인할_수_있다() throws JOSEException {
+		String token = token(claims -> claims.claim("email", null).claim("email_verified", null));
+
+		assertThat(verifier.verify(token, NONCE).loginEmail()).isNull();
 	}
 
 	@ParameterizedTest
