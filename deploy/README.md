@@ -170,7 +170,8 @@ LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-
    sudo apt-get install -y amazon-ecr-credential-helper
    ```
    - 도우미는 EC2 역할로 그때그때 ECR 로그인 토큰을 받아 씁니다. `deploy.sh`가 이 폴더 전용 docker 설정(`deploy/.docker/config.json`)에 "ECR은 도우미 사용"만 적고, 토큰 캐시도 꺼서 서버에 로그인 정보가 남지 않습니다.
-   - EC2 메타데이터 hop 제한이 1이라 앱 컨테이너는 이 역할을 쓸 수 없습니다.
+   - 개발 앱(`app-dev`)은 S3 업로드에 EC2 역할을 사용합니다. IMDSv2는 필수이며, Docker 브리지를 거쳐 응답을 받을 수 있도록 홉 제한을 2로 설정합니다.
+   - 홉 제한을 적용하기 전에 호스트 방화벽 규칙(`deploy/configure-imds-access.sh`)을 설치하고, IPv4 메타데이터 접근을 허용하는 `br-aep-dev` 브리지에 `app-dev`만 연결돼 있는지 확인합니다.
 
 ### 환경 변수 추가
 
