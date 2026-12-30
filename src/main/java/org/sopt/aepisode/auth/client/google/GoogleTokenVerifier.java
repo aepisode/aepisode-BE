@@ -1,0 +1,105 @@
+package org.sopt.aepisode.auth.client.google;
+
+import com.nimbusds.jose.jwk.source.JWKSource;
+import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
+import com.nimbusds.jose.proc.SecurityContext;
+import com.nimbusds.jose.util.DefaultResourceRetriever;
+import java.net.MalformedURLException;
+import java.net.URI;
+import java.time.Duration;
+import java.util.List;
+import java.util.Set;
+import org.sopt.aepisode.auth.domain.SocialProvider;
+import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
+import org.sopt.aepisode.auth.exception.AuthErrorCode;
+import org.sopt.aepisode.auth.service.SocialTokenVerifier;
+import org.sopt.aepisode.global.exception.BusinessException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.BadJwtException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+
+@Component
+public class GoogleTokenVerifier implements SocialTokenVerifier {
+
+	private static final String GOOGLE_JWK_SET_URI = "https://www.googleapis.com/oauth2/v3/certs";
+	private static final Set<String> GOOGLE_ISSUERS = Set.of("https://accounts.google.com", "accounts.google.com");
+	private static final Duration CLOCK_SKEW = Duration.ofSeconds(60);
+	private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(3);
+	private static final Duration KEY_CACHE_TTL = Duration.ofHours(1);
+	private static final Duration KEY_REFRESH_LOCK_TIMEOUT = Duration.ofSeconds(10);
+
+	private final JwtDecoder googleJwtDecoder;
+
+	@Autowired
+	public GoogleTokenVerifier(@Value("${auth.google.client-ids}") List<String> clientIds) {
+		this(clientIds, GOOGLE_JWK_SET_URI, KEY_CACHE_TTL);
+	}
+
+	GoogleTokenVerifier(List<String> clientIds, String jwkSetUri, Duration keyCacheTtl) {
+		// Bean으로 등록하면 우리 Access Token을 검증하는 JwtDecoder와 섞일 수 있어 이 클래스 안에서만 사용한다.
+		this.googleJwtDecoder = createDecoder(Set.copyOf(clientIds), jwkSetUri, keyCacheTtl);
+	}
+
+	@Override
+	public SocialProvider provider() {
+		return SocialProvider.GOOGLE;
+	}
+
+	@Override
+	public VerifiedSocialUser verify(String idToken, String expectedNonce) {
+		Jwt jwt = decode(idToken);
+		return new VerifiedSocialUser(SocialProvider.GOOGLE, jwt.getSubject());
+	}
+
+	private Jwt decode(String idToken) {
+		try {
+			return googleJwtDecoder.decode(idToken);
+		} catch (BadJwtException exception) {
+			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
+	}
+
+	private static JwtDecoder createDecoder(Set<String> clientIds, String jwkSetUri, Duration keyCacheTtl) {
+		NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSource(createKeySource(jwkSetUri, keyCacheTtl))
+				.jwsAlgorithm(SignatureAlgorithm.RS256)
+				.build();
+
+		JwtTimestampValidator timestampValidator = new JwtTimestampValidator(CLOCK_SKEW);
+		timestampValidator.setAllowEmptyExpiryClaim(false);
+		decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+				timestampValidator,
+				new JwtClaimValidator<Object>(JwtClaimNames.ISS,
+						issuer -> issuer != null && GOOGLE_ISSUERS.contains(issuer.toString())),
+				new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,
+						audience -> audience != null && audience.stream().anyMatch(clientIds::contains)),
+				new JwtClaimValidator<String>(JwtClaimNames.SUB, StringUtils::hasText)
+		));
+		return decoder;
+	}
+
+	private static JWKSource<SecurityContext> createKeySource(String jwkSetUri, Duration keyCacheTtl) {
+		int timeoutMillis = (int) HTTP_TIMEOUT.toMillis();
+		DefaultResourceRetriever retriever = new DefaultResourceRetriever(
+				timeoutMillis, timeoutMillis, JWKSourceBuilder.DEFAULT_HTTP_SIZE_LIMIT
+		);
+		try {
+			return JWKSourceBuilder.<SecurityContext>create(URI.create(jwkSetUri).toURL(), retriever)
+					.cache(keyCacheTtl.toMillis(), KEY_REFRESH_LOCK_TIMEOUT.toMillis())
+					.refreshAheadCache(false)
+					.rateLimited(false)
+					.build();
+		} catch (MalformedURLException exception) {
+			throw new IllegalArgumentException("Google 공개키 주소가 올바르지 않습니다.", exception);
+		}
+	}
+}
