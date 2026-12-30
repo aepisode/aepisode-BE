@@ -2,6 +2,10 @@ package org.sopt.aepisode.auth.config;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -14,16 +18,28 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.aepisode.auth.domain.AuthSession;
+import org.sopt.aepisode.auth.repository.AuthSessionRepository;
+import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
+import org.sopt.aepisode.auth.service.AccessTokenService;
+import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.AuthenticatedUserService;
+import org.sopt.aepisode.auth.service.NonceService;
+import org.sopt.aepisode.auth.service.RefreshTokenService;
+import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
@@ -37,21 +53,49 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(controllers = SecurityConfigTest.ProbeController.class)
-@Import({SecurityConfig.class, JwtConfig.class, AuthenticatedUserService.class, SecurityConfigTest.ProbeController.class})
+@Import({
+		SecurityConfig.class,
+		JwtConfig.class,
+		AccessTokenService.class,
+		AuthSessionService.class,
+		AuthenticatedUserService.class,
+		RefreshTokenService.class,
+		SecurityConfigTest.ProbeController.class
+})
 @ActiveProfiles("test")
 class SecurityConfigTest {
+
+	private static final Long GUARDIAN_ID = 123L;
+	private static final UUID SESSION_ID = UUID.randomUUID();
 
 	@Autowired
 	private MockMvc mockMvc;
 
 	@Autowired
 	private JwtEncoder jwtEncoder;
+
+	@Autowired
+	private AccessTokenService accessTokenService;
+
+	@MockitoBean
+	private AuthSessionRepository authSessionRepository;
+
+	@MockitoBean
+	private RefreshTokenRepository refreshTokenRepository;
+
+	@MockitoBean
+	private GuardianService guardianService;
+
+	@MockitoBean
+	private NonceService nonceService;
 
 	@ParameterizedTest
 	@ValueSource(strings = {
@@ -67,6 +111,7 @@ class SecurityConfigTest {
 				.andExpect(status().isOk())
 				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
 		mockMvc.perform(head(path)).andExpect(status().isOk());
+		verifyNoInteractions(authSessionRepository);
 	}
 
 	@ParameterizedTest
@@ -124,11 +169,13 @@ class SecurityConfigTest {
 				.andExpect(jsonPath("$.error.code").value("AUTH_401_001"))
 				.andExpect(jsonPath("$.error.message").value("유효하지 않은 토큰입니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+		verifyNoInteractions(authSessionRepository);
 	}
 
 	@Test
 	void 유효한_Bearer_Access_Token으로_요청하면_인증된_사용자를_조회할_수_있다() throws Exception {
-		String token = encodeToken(validClaims().build());
+		stubActiveSession();
+		String token = accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID);
 
 		mockMvc.perform(get("/api/security-principal")
 					.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
@@ -141,10 +188,12 @@ class SecurityConfigTest {
 				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
 		mockMvc.perform(get("/api/security-principal"))
 				.andExpect(status().isUnauthorized());
+		verify(authSessionRepository, times(2)).findByIdAndGuardianId(SESSION_ID, GUARDIAN_ID);
 	}
 
 	@Test
 	void 발급_후_60초가_지나도_만료되지_않은_Access_Token은_인증에_성공한다() throws Exception {
+		stubActiveSession();
 		Instant issuedAt = Instant.now().minusSeconds(600);
 		String token = encodeToken(validClaims()
 				.issuedAt(issuedAt)
@@ -157,14 +206,76 @@ class SecurityConfigTest {
 	}
 
 	@Test
-	void 만료된_Access_Token으로_요청하면_토큰_만료_에러를_반환한다() throws Exception {
+	void 존재하지_않는_세션의_Access_Token은_인증에_실패한다() throws Exception {
+		when(authSessionRepository.findByIdAndGuardianId(SESSION_ID, GUARDIAN_ID)).thenReturn(Optional.empty());
+		String token = accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID);
+
+		assertAuthenticationFailure(token);
+		verify(authSessionRepository).findByIdAndGuardianId(SESSION_ID, GUARDIAN_ID);
+	}
+
+	@Test
+	void 세션이_폐기되면_동일한_Access_Token으로_다시_인증할_수_없다() throws Exception {
+		AuthSession session = stubActiveSession();
+		String token = accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID);
+		mockMvc.perform(get("/api/security-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk());
+
+		session.revoke(Instant.now(), "LOGOUT");
+
+		assertAuthenticationFailure(token);
+		verify(authSessionRepository, times(2)).findByIdAndGuardianId(SESSION_ID, GUARDIAN_ID);
+	}
+
+	@Test
+	void 세션_만료_시각에_도달하면_Access_Token이_만료되지_않아도_인증에_실패한다() throws Exception {
+		AuthSession expiredSession = new AuthSession(GUARDIAN_ID, Instant.now());
+		when(authSessionRepository.findByIdAndGuardianId(SESSION_ID, GUARDIAN_ID))
+				.thenReturn(Optional.of(expiredSession));
+		String token = accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID);
+
+		assertAuthenticationFailure(token);
+	}
+
+	@Test
+	void 세션_소유자가_Access_Token의_사용자와_다르면_인증에_실패한다() throws Exception {
+		stubActiveSession();
+		String ownerToken = accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID);
+		mockMvc.perform(get("/api/security-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+				.andExpect(status().isOk());
+		String otherToken = accessTokenService.issueAccessToken(999L, SESSION_ID);
+
+		assertAuthenticationFailure(otherToken);
+		verify(authSessionRepository).findByIdAndGuardianId(SESSION_ID, 999L);
+	}
+
+	@Test
+	void 만료된_Access_Token은_세션을_조회하지_않고_인증에_실패한다() throws Exception {
 		Instant now = Instant.now();
 		String token = encodeToken(validClaims()
-				.issuedAt(now.minusSeconds(180))
+				.issuedAt(now.minusSeconds(3600))
 				.expiresAt(now.minusSeconds(120))
 				.build());
 
 		assertTokenFailure(token, "AUTH_401_000", "토큰이 만료되었습니다.");
+		verifyNoInteractions(authSessionRepository);
+	}
+
+	@ParameterizedTest
+	@MethodSource("sessionLookupExceptions")
+	void 세션_조회에_장애가_발생하면_인증_실패_대신_공통_서버_오류를_반환한다(RuntimeException exception) throws Exception {
+		when(authSessionRepository.findByIdAndGuardianId(SESSION_ID, GUARDIAN_ID)).thenThrow(exception);
+		String token = accessTokenService.issueAccessToken(GUARDIAN_ID, SESSION_ID);
+
+		mockMvc.perform(get("/api/security-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isInternalServerError())
+				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE))
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.data").value(nullValue()))
+				.andExpect(jsonPath("$.error.code").value("COMMON_500_000"))
+				.andExpect(jsonPath("$.error.message").value("서버 내부 오류입니다."))
+				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
 	}
 
 	@Test
@@ -177,6 +288,7 @@ class SecurityConfigTest {
 				.build());
 
 		assertTokenFailure(token, "AUTH_401_001", "유효하지 않은 토큰입니다.");
+		verifyNoInteractions(authSessionRepository);
 	}
 
 	@Test
@@ -191,6 +303,7 @@ class SecurityConfigTest {
 		String tampered = token.substring(0, signatureIndex) + replacement + token.substring(signatureIndex + 1);
 
 		assertTokenFailure(tampered, "AUTH_401_001", "유효하지 않은 토큰입니다.");
+		verifyNoInteractions(authSessionRepository);
 	}
 
 	@Test
@@ -220,6 +333,7 @@ class SecurityConfigTest {
 				.andExpect(jsonPath("$.error.message").value("유효하지 않은 토큰입니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()))
 				.andExpect(result -> assertNull(result.getRequest().getSession(false)));
+		verifyNoInteractions(authSessionRepository);
 	}
 
 	@ParameterizedTest
@@ -234,6 +348,7 @@ class SecurityConfigTest {
 				.andExpect(jsonPath("$.data").value(nullValue()))
 				.andExpect(jsonPath("$.error.code").value("AUTH_401_001"))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+		verifyNoInteractions(authSessionRepository);
 	}
 
 	@Test
@@ -249,6 +364,7 @@ class SecurityConfigTest {
 				.andExpect(jsonPath("$.error.code").value("AUTH_401_001"))
 				.andExpect(jsonPath("$.error.message").value("유효하지 않은 토큰입니다."))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+		verifyNoInteractions(authSessionRepository);
 	}
 
 	@Test
@@ -291,10 +407,20 @@ class SecurityConfigTest {
 		return JwtClaimsSet.builder()
 				.issuer("aepisode")
 				.audience(List.of("aepisode-api"))
-				.subject("123")
-				.claim("sid", UUID.randomUUID().toString())
+				.subject(GUARDIAN_ID.toString())
+				.claim("sid", SESSION_ID.toString())
 				.issuedAt(now)
 				.expiresAt(now.plusSeconds(60));
+	}
+
+	private AuthSession stubActiveSession() {
+		AuthSession session = new AuthSession(GUARDIAN_ID, Instant.now().plusSeconds(3600));
+		when(authSessionRepository.findByIdAndGuardianId(SESSION_ID, GUARDIAN_ID)).thenReturn(Optional.of(session));
+		return session;
+	}
+
+	private void assertAuthenticationFailure(String token) throws Exception {
+		assertTokenFailure(token, "AUTH_401_001", "유효하지 않은 토큰입니다.");
 	}
 
 	private void assertTokenFailure(String token, String code, String message) throws Exception {
@@ -307,6 +433,13 @@ class SecurityConfigTest {
 				.andExpect(jsonPath("$.error.code").value(code))
 				.andExpect(jsonPath("$.error.message").value(message))
 				.andExpect(jsonPath("$.error.errorMessage").value(nullValue()));
+	}
+
+	private static Stream<RuntimeException> sessionLookupExceptions() {
+		return Stream.of(
+				new DataAccessResourceFailureException("DB 조회 실패"),
+				new CannotCreateTransactionException("트랜잭션 시작 실패")
+		);
 	}
 
 	private String encodeToken(JwtClaimsSet claims) {
