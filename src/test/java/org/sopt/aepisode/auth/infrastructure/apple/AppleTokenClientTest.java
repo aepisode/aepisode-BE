@@ -15,6 +15,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.stream.Stream;
@@ -295,11 +296,21 @@ class AppleTokenClientTest {
 	}
 
 	private static Stream<IOException> retryableNetworkExceptions() {
-		return Stream.of(new SocketTimeoutException(), new HttpTimeoutException("test-timeout"), new ConnectException());
+		return Stream.of(
+				new SocketTimeoutException(),
+				new HttpTimeoutException("test-timeout"),
+				new ConnectException(),
+				new SocketException("Connection reset"),
+				new IOException("test-io-error", new SocketException("Connection reset"))
+		);
 	}
 
 	private static Stream<IOException> nonRetryableNetworkExceptions() {
-		return Stream.of(new SSLHandshakeException("test-certificate-error"), new IOException("test-io-error"));
+		return Stream.of(
+				new SSLHandshakeException("test-certificate-error"),
+				new SSLHandshakeException("test-handshake-error", new SocketException("Connection reset")),
+				new IOException("test-io-error")
+		);
 	}
 
 	private String exchange() {

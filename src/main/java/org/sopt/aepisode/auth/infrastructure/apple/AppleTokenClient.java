@@ -1,8 +1,9 @@
 package org.sopt.aepisode.auth.infrastructure.apple;
 
-import java.net.ConnectException;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
+import javax.net.ssl.SSLException;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
 import org.sopt.aepisode.auth.exception.AppleTokenRevocationException;
@@ -113,9 +114,13 @@ public class AppleTokenClient {
 	}
 
 	private boolean isRetryableNetworkFailure(ResourceAccessException exception) {
+		if (exception.contains(SSLException.class)) {
+			return false;
+		}
+
 		return exception.contains(SocketTimeoutException.class)
 				|| exception.contains(HttpTimeoutException.class)
-				|| exception.contains(ConnectException.class);
+				|| exception.contains(SocketException.class);
 	}
 
 	private MultiValueMap<String, String> createAuthenticatedForm() {
