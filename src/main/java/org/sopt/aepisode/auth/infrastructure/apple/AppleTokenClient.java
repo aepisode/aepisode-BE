@@ -1,17 +1,23 @@
 package org.sopt.aepisode.auth.infrastructure.apple;
 
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
+import org.sopt.aepisode.auth.exception.AppleTokenRevocationException;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.util.StringUtils;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestOperations;
@@ -88,14 +94,28 @@ public class AppleTokenClient {
 		ResponseEntity<Void> response;
 		try {
 			response = restOperations.postForEntity(REVOKE_URI, createFormRequest(form), Void.class);
+		} catch (RestClientResponseException exception) {
+			throw new AppleTokenRevocationException(isRetryableStatus(exception.getStatusCode()));
+		} catch (ResourceAccessException exception) {
+			throw new AppleTokenRevocationException(isRetryableNetworkFailure(exception));
 		} catch (RestClientException exception) {
-			throw new BusinessException(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR);
+			throw new AppleTokenRevocationException(false);
 		}
 
 		// Apple은 이미 폐기된 토큰도 200으로 응답한다. 그 외 응답은 폐기 완료로 처리하지 않는다.
 		if (response.getStatusCode().value() != HttpStatus.OK.value()) {
-			throw new BusinessException(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR);
+			throw new AppleTokenRevocationException(isRetryableStatus(response.getStatusCode()));
 		}
+	}
+
+	private boolean isRetryableStatus(HttpStatusCode status) {
+		return status.value() == HttpStatus.TOO_MANY_REQUESTS.value() || status.is5xxServerError();
+	}
+
+	private boolean isRetryableNetworkFailure(ResourceAccessException exception) {
+		return exception.contains(SocketTimeoutException.class)
+				|| exception.contains(HttpTimeoutException.class)
+				|| exception.contains(ConnectException.class);
 	}
 
 	private MultiValueMap<String, String> createAuthenticatedForm() {

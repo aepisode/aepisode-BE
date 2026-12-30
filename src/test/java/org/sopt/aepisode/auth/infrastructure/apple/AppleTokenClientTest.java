@@ -13,19 +13,26 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import java.io.IOException;
+import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
+import java.util.stream.Stream;
+import javax.net.ssl.SSLHandshakeException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sopt.aepisode.auth.domain.SocialProvider;
 import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
+import org.sopt.aepisode.auth.exception.AppleTokenRevocationException;
 import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.springframework.http.HttpMethod;
@@ -35,6 +42,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.client.ResponseCreator;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 @ExtendWith(MockitoExtension.class)
@@ -238,24 +246,60 @@ class AppleTokenClientTest {
 	void Apple이_토큰_폐기_오류를_반환하면_폐기_완료로_처리하지_않는다(String error) {
 		expectRevocation(withBadRequest().body("{\"error\":\"" + error + "\"}").contentType(MediaType.APPLICATION_JSON));
 
-		assertRevocationFailure();
+		assertRevocationFailure(false);
 	}
 
 	@ParameterizedTest
 	@EnumSource(value = HttpStatus.class, names = {
-			"NO_CONTENT", "TEMPORARY_REDIRECT", "UNAUTHORIZED", "TOO_MANY_REQUESTS", "INTERNAL_SERVER_ERROR", "SERVICE_UNAVAILABLE"
+			"NO_CONTENT", "TEMPORARY_REDIRECT", "BAD_REQUEST", "UNAUTHORIZED", "FORBIDDEN"
 	})
-	void Apple_토큰_폐기_응답이_200이_아니면_폐기_완료로_처리하지_않는다(HttpStatus status) {
+	void Apple_토큰_폐기_응답이_재시도_대상이_아니면_재시도할_수_없는_오류로_처리한다(HttpStatus status) {
 		expectRevocation(withStatus(status));
 
-		assertRevocationFailure();
+		assertRevocationFailure(false);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = HttpStatus.class, names = {
+			"TOO_MANY_REQUESTS", "INTERNAL_SERVER_ERROR", "BAD_GATEWAY", "SERVICE_UNAVAILABLE", "GATEWAY_TIMEOUT"
+	})
+	void Apple_토큰_폐기_요청이_429_또는_5xx로_실패하면_재시도할_수_있는_오류로_처리한다(HttpStatus status) {
+		expectRevocation(withStatus(status));
+
+		assertRevocationFailure(true);
+	}
+
+	@ParameterizedTest
+	@MethodSource("retryableNetworkExceptions")
+	void Apple_토큰_폐기_요청에서_일시적_연결_오류가_발생하면_재시도할_수_있는_오류로_처리한다(IOException exception) {
+		expectRevocation(withException(exception));
+
+		assertRevocationFailure(true);
+	}
+
+	@ParameterizedTest
+	@MethodSource("nonRetryableNetworkExceptions")
+	void Apple_토큰_폐기_요청에서_재시도_대상이_아닌_연결_오류가_발생하면_재시도할_수_없는_오류로_처리한다(IOException exception) {
+		expectRevocation(withException(exception));
+
+		assertRevocationFailure(false);
 	}
 
 	@Test
-	void Apple_토큰_폐기_응답_시간을_초과하면_자동_재시도하지_않고_실패한다() {
-		expectRevocation(withException(new SocketTimeoutException()));
+	void Apple_토큰_폐기_요청에서_기타_클라이언트_오류가_발생하면_재시도할_수_없는_오류로_처리한다() {
+		expectRevocation(request -> {
+			throw new RestClientException("test-client-error");
+		});
 
-		assertRevocationFailure();
+		assertRevocationFailure(false);
+	}
+
+	private static Stream<IOException> retryableNetworkExceptions() {
+		return Stream.of(new SocketTimeoutException(), new HttpTimeoutException("test-timeout"), new ConnectException());
+	}
+
+	private static Stream<IOException> nonRetryableNetworkExceptions() {
+		return Stream.of(new SSLHandshakeException("test-certificate-error"), new IOException("test-io-error"));
 	}
 
 	private String exchange() {
@@ -304,10 +348,11 @@ class AppleTokenClientTest {
 				.andRespond(response);
 	}
 
-	private void assertRevocationFailure() {
+	private void assertRevocationFailure(boolean retryable) {
 		assertThatThrownBy(() -> tokenClient.revokeRefreshToken(REFRESH_TOKEN_TO_REVOKE))
-				.isInstanceOfSatisfying(BusinessException.class, exception -> {
+				.isInstanceOfSatisfying(AppleTokenRevocationException.class, exception -> {
 					assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.SOCIAL_LOGIN_SERVER_ERROR);
+					assertThat(exception.isRetryable()).isEqualTo(retryable);
 					assertThat(exception.getCause()).isNull();
 				});
 		verifyNoInteractions(identityTokenVerifier);
