@@ -1,0 +1,205 @@
+package org.sopt.aepisode.auth.client.google;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.aepisode.auth.domain.SocialProvider;
+import org.sopt.aepisode.auth.domain.VerifiedSocialUser;
+import org.sopt.aepisode.auth.exception.AuthErrorCode;
+import org.sopt.aepisode.global.exception.BusinessException;
+
+class GoogleTokenVerifierTest {
+
+	private static final String CLIENT_ID = "test-web-client-id";
+	private static final String OTHER_CLIENT_ID = "test-other-client-id";
+	private static final String SUBJECT = "110169484474386276334";
+	private static final String NONCE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+	private static final String EMAIL = "guardian@example.com";
+	private static final Duration KEY_CACHE_TTL = Duration.ofHours(1);
+
+	private static RSAKey googleKey;
+	private static RSAKey attackerKey;
+
+	private HttpServer keyServer;
+	private GoogleTokenVerifier verifier;
+
+	@BeforeAll
+	static void generateKeys() throws JOSEException {
+		googleKey = new RSAKeyGenerator(2048).keyID("google-key").generate();
+		attackerKey = new RSAKeyGenerator(2048).keyID("google-key").generate();
+	}
+
+	@BeforeEach
+	void startKeyServer() throws IOException {
+		keyServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+		keyServer.createContext("/certs", exchange -> {
+			byte[] body = new JWKSet(googleKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
+			exchange.sendResponseHeaders(200, body.length);
+			exchange.getResponseBody().write(body);
+			exchange.close();
+		});
+		keyServer.start();
+		verifier = createVerifier(keyServer.getAddress().getPort(), KEY_CACHE_TTL);
+	}
+
+	@AfterEach
+	void stopKeyServer() {
+		keyServer.stop(0);
+	}
+
+	@Test
+	void 유효한_Google_토큰이면_사용자_번호를_반환한다() throws JOSEException {
+		VerifiedSocialUser user = verifier.verify(validToken(), NONCE);
+
+		assertThat(verifier.provider()).isEqualTo(SocialProvider.GOOGLE);
+		assertThat(user.provider()).isEqualTo(SocialProvider.GOOGLE);
+		assertThat(user.subject()).isEqualTo(SUBJECT);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"https://accounts.google.com", "accounts.google.com"})
+	void Google이_사용하는_두_발급자_표기를_모두_허용한다(String issuer) throws JOSEException {
+		String token = token(claims -> claims.issuer(issuer));
+
+		assertThat(verifier.verify(token, NONCE).subject()).isEqualTo(SUBJECT);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {CLIENT_ID, OTHER_CLIENT_ID})
+	void 등록한_클라이언트_ID가_여러_개면_모두_허용한다(String clientId) throws JOSEException {
+		String token = token(claims -> claims.audience(clientId));
+
+		assertThat(verifier.verify(token, NONCE).subject()).isEqualTo(SUBJECT);
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = {"https://accounts.example.com", "https://accounts.google.com.example.com"})
+	void 발급자가_Google이_아니면_인증에_실패한다(String issuer) throws JOSEException {
+		assertInvalidCredentials(token(claims -> claims.issuer(issuer)));
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = "another-app-client-id")
+	void 다른_앱에서_발급받은_토큰이면_인증에_실패한다(String audience) throws JOSEException {
+		assertInvalidCredentials(token(claims -> claims.audience(audience)));
+	}
+
+	@Test
+	void 허용_오차보다_오래_전에_만료된_토큰이면_인증에_실패한다() throws JOSEException {
+		assertInvalidCredentials(token(claims -> claims.expirationTime(secondsFromNow(-90))));
+	}
+
+	@Test
+	void 만료_후_60초_허용_오차_안이면_로그인할_수_있다() throws JOSEException {
+		String token = token(claims -> claims.expirationTime(secondsFromNow(-30)));
+
+		assertThat(verifier.verify(token, NONCE).subject()).isEqualTo(SUBJECT);
+	}
+
+	@Test
+	void 만료_시각이_없는_토큰이면_인증에_실패한다() throws JOSEException {
+		assertInvalidCredentials(token(claims -> claims.expirationTime(null)));
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = " ")
+	void 사용자_번호가_없는_토큰이면_인증에_실패한다(String subject) throws JOSEException {
+		assertInvalidCredentials(token(claims -> claims.subject(subject)));
+	}
+
+	@Test
+	void Google_키로_서명하지_않은_토큰이면_인증에_실패한다() throws JOSEException {
+		assertInvalidCredentials(sign(attackerKey, "google-key", validClaims().build()));
+	}
+
+	@Test
+	void RS256이_아닌_알고리즘으로_서명한_토큰이면_인증에_실패한다() throws JOSEException {
+		SignedJWT hs256 = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), validClaims().build());
+		hs256.sign(new MACSigner(googleKey.toRSAPublicKey().getEncoded()));
+
+		assertInvalidCredentials(hs256.serialize());
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = {" ", "not-a-token", "a.b.c"})
+	void 토큰_형식이_아닌_값이면_인증에_실패한다(String token) {
+		assertInvalidCredentials(token);
+	}
+
+	private void assertInvalidCredentials(String token) {
+		assertThatThrownBy(() -> verifier.verify(token, NONCE))
+				.isInstanceOfSatisfying(BusinessException.class, exception ->
+						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+	}
+
+	private static String validToken() throws JOSEException {
+		return token(claims -> { });
+	}
+
+	private static String token(Consumer<JWTClaimsSet.Builder> customizer) throws JOSEException {
+		JWTClaimsSet.Builder claims = validClaims();
+		customizer.accept(claims);
+		return sign(googleKey, "google-key", claims.build());
+	}
+
+	private static JWTClaimsSet.Builder validClaims() {
+		return new JWTClaimsSet.Builder()
+				.issuer("https://accounts.google.com")
+				.audience(CLIENT_ID)
+				.subject(SUBJECT)
+				.claim("nonce", NONCE)
+				.claim("email", EMAIL)
+				.claim("email_verified", true)
+				.issueTime(secondsFromNow(-300))
+				.expirationTime(secondsFromNow(3300));
+	}
+
+	private static String sign(RSAKey key, String keyId, JWTClaimsSet claims) throws JOSEException {
+		SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(keyId).build(), claims);
+		jwt.sign(new RSASSASigner(key));
+		return jwt.serialize();
+	}
+
+	private static Date secondsFromNow(long seconds) {
+		return Date.from(Instant.now().plusSeconds(seconds));
+	}
+
+	private static GoogleTokenVerifier createVerifier(int port, Duration keyCacheTtl) {
+		return new GoogleTokenVerifier(List.of(CLIENT_ID, OTHER_CLIENT_ID), keyUri(port), keyCacheTtl);
+	}
+
+	private static String keyUri(int port) {
+		return "http://" + InetAddress.getLoopbackAddress().getHostAddress() + ":" + port + "/certs";
+	}
+}
