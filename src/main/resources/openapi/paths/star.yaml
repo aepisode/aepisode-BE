@@ -1,0 +1,148 @@
+stars:
+  get:
+    tags: [star]
+    operationId: getStars
+    summary: 별 개수 조회
+    description: |
+      남은 별과 다음에 받을 시간을 가져온다.
+
+      - 자정(한국 시간)이 지났으면 오늘 별을 채운 뒤의 개수를 준다. 같은 날 두 번 채우지 않는다.
+      - 0개면 앱이 [동화 만들기] 버튼을 막고 '내일 0시에 별 1개가 채워져요'를 보여준다.
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetStarsResponse'
+            example:
+              success: true
+              data:
+                balance: 0
+                nextRefillAt: '2026-12-29T00:00:00+09:00'
+              error: null
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+
+starHistories:
+  get:
+    tags: [star]
+    operationId: getStarHistories
+    summary: 별 내역 조회
+    description: |
+      별을 받고 쓴 내역을 최신순으로 가져온다.
+
+      - 지급, 사용, 반환 내역을 최신순으로 준다.
+      - 사용과 반환에는 동화 제목을 함께 준다. 동화가 지워졌으면 제목은 null이다.
+    parameters:
+      - $ref: ../common.yaml#/parameters/Cursor
+      - $ref: ../common.yaml#/parameters/Size
+    responses:
+      '200':
+        description: 성공
+        content:
+          application/json:
+            schema:
+              $ref: '#/schemas/GetStarHistoriesResponse'
+            example:
+              success: true
+              data:
+                balance: 0
+                histories:
+                  - historyId: 301
+                    type: USE
+                    amount: -1
+                    storyTitle: 솔이와 톡 쏘는 치약
+                    createdAt: '2026-12-28T15:40:00+09:00'
+                nextCursor: null
+                hasNext: false
+              error: null
+      '400':
+        $ref: ../common.yaml#/responses/InvalidInput
+      '401':
+        $ref: ../common.yaml#/responses/Unauthorized
+
+schemas:
+  GetStarsResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [balance, nextRefillAt]
+        properties:
+          balance:
+            type: integer
+            description: 남은 별 개수
+            example: 0
+          nextRefillAt:
+            type: string
+            format: date-time
+            description: 다음에 별을 채우는 시간
+            example: '2026-12-29T00:00:00+09:00'
+      error:
+        type: object
+        nullable: true
+        example: null
+  GetStarHistoriesResponse:
+    type: object
+    required: [success, data, error]
+    properties:
+      success:
+        type: boolean
+        example: true
+      data:
+        type: object
+        required: [balance, histories, nextCursor, hasNext]
+        properties:
+          balance:
+            type: integer
+            description: 남은 별 개수
+            example: 1
+          histories:
+            type: array
+            description: 내역 목록
+            items:
+              type: object
+              required: [historyId, type, amount, storyTitle, createdAt]
+              properties:
+                historyId:
+                  type: integer
+                  format: int64
+                  description: 내역 ID
+                  example: 301
+                type:
+                  type: string
+                  enum: [GRANT, USE, REFUND]
+                  description: GRANT(지급), USE(사용), REFUND(반환)
+                  example: USE
+                amount:
+                  type: integer
+                  description: 바뀐 개수. 사용은 음수
+                  example: -1
+                storyTitle:
+                  type: string
+                  nullable: true
+                  description: 동화 제목. 지급이면 null
+                  example: 솔이와 톡 쏘는 치약
+                createdAt:
+                  type: string
+                  format: date-time
+                  description: 일어난 시간
+                  example: '2026-12-28T15:40:00+09:00'
+          nextCursor:
+            type: string
+            nullable: true
+            description: 다음 목록의 cursor. 마지막이면 null
+            example: eyJpZCI6ODF9
+          hasNext:
+            type: boolean
+            description: 다음 목록이 있는지
+            example: true
+      error:
+        type: object
+        nullable: true
+        example: null
