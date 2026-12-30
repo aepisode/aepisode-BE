@@ -33,6 +33,7 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 
 	private static final String GOOGLE_JWK_SET_URI = "https://www.googleapis.com/oauth2/v3/certs";
 	private static final Set<String> GOOGLE_ISSUERS = Set.of("https://accounts.google.com", "accounts.google.com");
+	private static final String NONCE_CLAIM = "nonce";
 	private static final Duration CLOCK_SKEW = Duration.ofSeconds(60);
 	private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(3);
 	private static final Duration KEY_CACHE_TTL = Duration.ofHours(1);
@@ -61,7 +62,15 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 	@Override
 	public VerifiedSocialUser verify(String idToken, String expectedNonce) {
 		Jwt jwt = decode(idToken);
+		validateNonce(jwt, expectedNonce);
 		return new VerifiedSocialUser(SocialProvider.GOOGLE, jwt.getSubject());
+	}
+
+	private void validateNonce(Jwt jwt, String expectedNonce) {
+		// 토큰에 nonce가 없을 때 기대 값도 비어 있으면 같은 값으로 통과할 수 있어 빈 값을 먼저 막는다.
+		if (!StringUtils.hasText(expectedNonce) || !expectedNonce.equals(jwt.getClaimAsString(NONCE_CLAIM))) {
+			throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
 	}
 
 	private Jwt decode(String idToken) {
