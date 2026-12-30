@@ -259,6 +259,18 @@ class GoogleTokenVerifierTest {
 	}
 
 	@Test
+	void 캐시가_만료된_뒤_공개키_서버에_장애가_나도_이전_키로_정상_토큰을_검증한다() throws Exception {
+		Duration cacheTtl = Duration.ofMillis(200);
+		GoogleTokenVerifier shortCacheVerifier = createVerifier(keyServer.getAddress().getPort(), cacheTtl, Duration.ofMillis(50));
+		shortCacheVerifier.verify(validToken(), NONCE);
+		responseStatus = 500;
+		Thread.sleep(cacheTtl.multipliedBy(2));
+
+		assertThat(shortCacheVerifier.verify(validToken(), NONCE).subject()).isEqualTo(SUBJECT);
+		assertThat(keyRequestCount.get()).isGreaterThan(1);
+	}
+
+	@Test
 	@Timeout(10)
 	void 공개키_서버가_응답하지_않으면_제한_시간_안에_소셜_서버_장애로_응답한다() throws IOException, JOSEException {
 		try (ServerSocket silentServer = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
