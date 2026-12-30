@@ -259,15 +259,15 @@ class GoogleTokenVerifierTest {
 	}
 
 	@Test
-	void 캐시가_만료된_뒤_공개키_서버에_장애가_나도_이전_키로_정상_토큰을_검증한다() throws Exception {
+	void 캐시가_만료된_뒤_공개키_서버에_장애가_나면_소셜_서버_장애로_구분한다() throws Exception {
 		Duration cacheTtl = Duration.ofMillis(200);
-		GoogleTokenVerifier shortCacheVerifier = createVerifier(keyServer.getAddress().getPort(), cacheTtl, Duration.ofMillis(50));
+		GoogleTokenVerifier shortCacheVerifier =
+				createVerifier(keyServer.getAddress().getPort(), cacheTtl, Duration.ofMillis(50));
 		shortCacheVerifier.verify(validToken(), NONCE);
 		responseStatus = 500;
 		Thread.sleep(cacheTtl.multipliedBy(2));
 
-		assertThat(shortCacheVerifier.verify(validToken(), NONCE).subject()).isEqualTo(SUBJECT);
-		assertThat(keyRequestCount.get()).isGreaterThan(1);
+		assertProviderUnavailable(shortCacheVerifier, validToken());
 	}
 
 	@Test

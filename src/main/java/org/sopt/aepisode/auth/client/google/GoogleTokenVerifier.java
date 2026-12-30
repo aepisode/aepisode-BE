@@ -42,8 +42,6 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 	private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(3);
 	private static final Duration KEY_CACHE_TTL = Duration.ofHours(1);
 	private static final Duration KEY_REQUEST_INTERVAL = Duration.ofSeconds(30);
-	// 이 시간 동안은 Google이 폐기한 키도 믿게 되므로, 일시적인 장애를 넘길 만큼만 짧게 둔다.
-	private static final Duration KEY_OUTAGE_TOLERANCE = Duration.ofHours(4);
 	private static final Duration KEY_REFRESH_LOCK_TIMEOUT = Duration.ofSeconds(10);
 
 	private final JwtDecoder googleJwtDecoder;
@@ -132,7 +130,6 @@ public class GoogleTokenVerifier implements SocialTokenVerifier {
 					.cache(keyCacheTtl.toMillis(), KEY_REFRESH_LOCK_TIMEOUT.toMillis())
 					.refreshAheadCache(false)
 					.rateLimited(keyRequestInterval.toMillis())
-					.outageTolerant(KEY_OUTAGE_TOLERANCE.toMillis())
 					.build();
 		} catch (MalformedURLException exception) {
 			throw new IllegalArgumentException("Google 공개키 주소가 올바르지 않습니다.", exception);
