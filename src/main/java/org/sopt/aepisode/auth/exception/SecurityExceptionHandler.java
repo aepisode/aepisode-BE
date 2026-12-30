@@ -32,6 +32,11 @@ public class SecurityExceptionHandler implements AuthenticationEntryPoint, Acces
 			HttpServletResponse response,
 			AuthenticationException exception
 	) throws IOException {
+		if (exception instanceof OAuth2AuthenticationException oauth2Exception
+				&& OAuth2ErrorCodes.SERVER_ERROR.equals(oauth2Exception.getError().getErrorCode())) {
+			writeFailure(response, CommonErrorCode.INTERNAL_SERVER_ERROR);
+			return;
+		}
 		response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
 		writeFailure(response, resolveAuthenticationError(exception));
 	}

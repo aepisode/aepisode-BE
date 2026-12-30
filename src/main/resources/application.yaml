@@ -30,6 +30,12 @@ jwt:
   secret: ${JWT_SECRET}
   issuer: aepisode
   audience: aepisode-api
+  access-token-expiration-seconds: 1800
+
+auth:
+  nonce-expiration-seconds: 300
+  refresh-token-expiration-seconds: 2592000
+  refresh-token-retry-window-seconds: 30
 
 management:
   endpoints:
