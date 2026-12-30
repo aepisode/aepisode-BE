@@ -26,6 +26,11 @@ springdoc:
   swagger-ui:
     url: /openapi/openapi.yaml
 
+jwt:
+  secret: ${JWT_SECRET}
+  issuer: aepisode
+  audience: aepisode-api
+
 management:
   endpoints:
     web:

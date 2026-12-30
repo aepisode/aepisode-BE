@@ -4,17 +4,25 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
+import org.sopt.aepisode.auth.config.SecurityConfig;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest
+@Import(SecurityConfig.class)
 @ActiveProfiles("dev")
 class OpenApiDocsConfigTest {
 
 	@Autowired
 	MockMvc mockMvc;
+
+	@MockitoBean
+	private JwtDecoder jwtDecoder;
 
 	@Test
 	void 개발_환경에서는_명세_파일을_볼_수_있다() throws Exception {
