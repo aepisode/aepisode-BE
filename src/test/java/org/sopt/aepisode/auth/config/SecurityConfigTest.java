@@ -29,6 +29,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.auth.domain.AuthSession;
 import org.sopt.aepisode.auth.repository.AuthSessionRepository;
 import org.sopt.aepisode.auth.repository.RefreshTokenRepository;
+import org.sopt.aepisode.auth.repository.SocialCredentialRepository;
 import org.sopt.aepisode.auth.service.AccessTokenService;
 import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.AuthenticatedUserService;
@@ -90,6 +91,9 @@ class SecurityConfigTest {
 
 	@MockitoBean
 	private RefreshTokenRepository refreshTokenRepository;
+
+	@MockitoBean
+	private SocialCredentialRepository socialCredentialRepository;
 
 	@MockitoBean
 	private GuardianService guardianService;
