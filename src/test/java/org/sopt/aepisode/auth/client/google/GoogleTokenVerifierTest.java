@@ -1,6 +1,7 @@
 package org.sopt.aepisode.auth.client.google;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nimbusds.jose.JOSEException;
@@ -23,6 +24,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -55,6 +57,7 @@ class GoogleTokenVerifierTest {
 	private static RSAKey googleKey;
 	private static RSAKey attackerKey;
 
+	private final AtomicInteger keyRequestCount = new AtomicInteger();
 	// 쉼표 구분과 빠진 설정값 처리를 실제 애플리케이션과 같게 맞춘다.
 	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
 			.withInitializer(context -> context.getBeanFactory()
@@ -62,6 +65,7 @@ class GoogleTokenVerifierTest {
 			.withConfiguration(AutoConfigurations.of(PropertyPlaceholderAutoConfiguration.class))
 			.withUserConfiguration(GoogleTokenVerifier.class);
 
+	private volatile RSAKey servedKey;
 	private volatile int responseStatus;
 	private HttpServer keyServer;
 	private GoogleTokenVerifier verifier;
@@ -74,10 +78,12 @@ class GoogleTokenVerifierTest {
 
 	@BeforeEach
 	void startKeyServer() throws IOException {
+		servedKey = googleKey;
 		responseStatus = 200;
 		keyServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 		keyServer.createContext("/certs", exchange -> {
-			byte[] body = new JWKSet(googleKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
+			keyRequestCount.incrementAndGet();
+			byte[] body = new JWKSet(servedKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
 			exchange.sendResponseHeaders(responseStatus, body.length);
 			exchange.getResponseBody().write(body);
 			exchange.close();
@@ -210,10 +216,46 @@ class GoogleTokenVerifierTest {
 	}
 
 	@Test
+	void 정상_토큰을_여러_번_검증해도_공개키는_한_번만_요청한다() throws JOSEException {
+		for (int count = 0; count < 5; count++) {
+			verifier.verify(validToken(), NONCE);
+		}
+
+		assertThat(keyRequestCount).hasValue(1);
+	}
+
+	@Test
+	void Google이_공개키를_교체하면_새_키로_서명한_토큰을_검증할_수_있다() throws JOSEException {
+		verifier.verify(validToken(), NONCE);
+		RSAKey rotatedKey = new RSAKeyGenerator(2048).keyID("rotated-key").generate();
+		servedKey = rotatedKey;
+
+		String token = sign(rotatedKey, "rotated-key", validClaims().build());
+
+		assertThat(verifier.verify(token, NONCE).subject()).isEqualTo(SUBJECT);
+	}
+
+	@Test
+	void 키_번호를_바꾼_위조_토큰을_반복해도_공개키_요청이_계속_늘지_않고_정상_토큰은_검증된다() throws JOSEException {
+		verifier.verify(validToken(), NONCE);
+
+		for (int count = 0; count < 20; count++) {
+			String forged = sign(attackerKey, "unknown-key-" + count, validClaims().build());
+			assertThatThrownBy(() -> verifier.verify(forged, NONCE)).isInstanceOf(BusinessException.class);
+		}
+
+		assertThat(keyRequestCount.get()).isLessThanOrEqualTo(2);
+		assertThatCode(() -> verifier.verify(validToken(), NONCE)).doesNotThrowAnyException();
+	}
+
+	@Test
 	void 공개키_서버가_오류를_반환하면_소셜_서버_장애로_구분한다() throws JOSEException {
 		responseStatus = 500;
 
-		assertProviderUnavailable(verifier, validToken());
+		// 반복하면 요청 횟수 제한에 걸리지만, 장애가 토큰 오류로 바뀌어 보이면 안 된다.
+		for (int count = 0; count < 4; count++) {
+			assertProviderUnavailable(verifier, validToken());
+		}
 	}
 
 	@Test
