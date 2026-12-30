@@ -149,6 +149,24 @@ class GoogleTokenVerifierTest {
 		assertInvalidCredentials(token(claims -> claims.subject(subject)));
 	}
 
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB")
+	void 토큰의_nonce가_없거나_기대_값과_다르면_인증에_실패한다(String nonce) throws JOSEException {
+		assertInvalidCredentials(token(claims -> claims.claim("nonce", nonce)));
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = " ")
+	void 기대하는_nonce가_비어_있으면_토큰의_nonce가_같아도_인증에_실패한다(String expectedNonce) throws JOSEException {
+		String token = token(claims -> claims.claim("nonce", expectedNonce));
+
+		assertThatThrownBy(() -> verifier.verify(token, expectedNonce))
+				.isInstanceOfSatisfying(BusinessException.class, exception ->
+						assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+	}
+
 	@Test
 	void Google_키로_서명하지_않은_토큰이면_인증에_실패한다() throws JOSEException {
 		assertInvalidCredentials(sign(attackerKey, "google-key", validClaims().build()));
