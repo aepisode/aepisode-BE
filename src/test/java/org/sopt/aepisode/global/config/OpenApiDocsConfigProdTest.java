@@ -8,6 +8,7 @@ import org.sopt.aepisode.auth.config.SecurityConfig;
 import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
+import org.sopt.aepisode.story.service.StoryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -35,6 +36,9 @@ class OpenApiDocsConfigProdTest {
 
 	@MockitoBean
 	private NonceService nonceService;
+
+	@MockitoBean
+	private StoryService storyService;
 
 	@Test
 	void 운영_환경에서는_명세_파일을_볼_수_없다() throws Exception {
