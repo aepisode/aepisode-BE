@@ -1,4 +1,4 @@
-package org.sopt.aepisode.consent.dto;
+package org.sopt.aepisode.consent.dto.request;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;

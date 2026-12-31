@@ -6,7 +6,7 @@ import jakarta.validation.ValidatorFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.sopt.aepisode.consent.dto.SendGuardianConsentEmailRequest;
+import org.sopt.aepisode.consent.dto.request.SendGuardianConsentEmailRequest;
 import org.sopt.aepisode.consent.exception.ConsentErrorCode;
 import org.sopt.aepisode.global.exception.BusinessException;
 
