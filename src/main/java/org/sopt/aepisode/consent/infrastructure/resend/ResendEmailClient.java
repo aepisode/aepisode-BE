@@ -1,7 +1,6 @@
 package org.sopt.aepisode.consent.infrastructure.resend;
 
 import java.util.List;
-import java.util.UUID;
 import org.sopt.aepisode.consent.exception.ConsentErrorCode;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.springframework.http.HttpEntity;
@@ -28,12 +27,14 @@ public class ResendEmailClient {
         this.from = from;
     }
 
-    public String send(UUID sendRequestId, String recipientEmail, String subject, String text) {
+    public String send(String idempotencyKey, String recipientEmail, String subject, String text) {
+        Assert.hasText(idempotencyKey, "메일 발송 멱등키가 필요합니다.");
+
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(apiKey);
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set(HttpHeaders.USER_AGENT, "aepisode-backend/1.0");
-        headers.set("Idempotency-Key", sendRequestId.toString());
+        headers.set("Idempotency-Key", idempotencyKey);
 
         var body = new SendEmailRequest(from, List.of(recipientEmail), subject, text);
         var request = new HttpEntity<>(body, headers);

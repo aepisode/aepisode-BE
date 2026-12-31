@@ -1,18 +1,5 @@
 package org.sopt.aepisode.consent.infrastructure.resend;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.springframework.test.web.client.ExpectedCount.once;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
-
-import java.net.SocketTimeoutException;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.sopt.aepisode.consent.exception.ConsentErrorCode;
 import org.sopt.aepisode.global.exception.BusinessException;
@@ -23,10 +10,18 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.SocketTimeoutException;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.ExpectedCount.once;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
+
 class ResendEmailClientTest {
 
     private static final String URL = "https://api.resend.com/emails";
-    private static final UUID REQUEST_ID = UUID.fromString("957ad928-9faf-4271-963f-1ddba55d119a");
+    private static final String IDEMPOTENCY_KEY = "test/guardian-notice/42";
 
     private final RestTemplate restTemplate = new RestTemplate();
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
@@ -39,16 +34,17 @@ class ResendEmailClientTest {
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer test-key"))
                 .andExpect(header(HttpHeaders.USER_AGENT, "aepisode-backend/1.0"))
-                .andExpect(header("Idempotency-Key", REQUEST_ID.toString()))
+                // 성공 테스트의 헤더 검증
+                .andExpect(header("Idempotency-Key", IDEMPOTENCY_KEY))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(content().json("""
-						{
-						  "from": "notice@example.com",
-						  "to": ["parent@example.com"],
-						  "subject": "테스트 제목",
-						  "text": "테스트 본문"
-						}
-						"""))
+                        {
+                          "from": "notice@example.com",
+                          "to": ["parent@example.com"],
+                          "subject": "테스트 제목",
+                          "text": "테스트 본문"
+                        }
+                        """))
                 .andRespond(withSuccess("{\"id\":\"email-123\"}", MediaType.APPLICATION_JSON));
 
         assertThat(sendEmail()).isEqualTo("email-123");
@@ -79,8 +75,19 @@ class ResendEmailClientTest {
         assertSendFailed();
     }
 
+    @Test
+    void 멱등키가_비어_있으면_발송을_요청하지_않는다() {
+        assertThatThrownBy(() ->
+                client.send(" ", "parent@example.com", "테스트 제목", "테스트 본문"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("메일 발송 멱등키가 필요합니다.");
+
+        server.verify();
+    }
+
+    // 기존 테스트 도우미
     private String sendEmail() {
-        return client.send(REQUEST_ID, "parent@example.com", "테스트 제목", "테스트 본문");
+        return client.send(IDEMPOTENCY_KEY, "parent@example.com", "테스트 제목", "테스트 본문");
     }
 
     private void assertSendFailed() {
