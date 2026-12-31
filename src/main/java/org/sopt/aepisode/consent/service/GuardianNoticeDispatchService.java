@@ -1,14 +1,17 @@
 package org.sopt.aepisode.consent.service;
 
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import org.sopt.aepisode.consent.dto.response.SendGuardianConsentEmailResponse;
+import org.sopt.aepisode.consent.exception.ConsentErrorCode;
 import org.sopt.aepisode.consent.exception.GuardianEmailSendException;
 import org.sopt.aepisode.consent.infrastructure.resend.ResendEmailClient;
+import org.sopt.aepisode.global.exception.BusinessException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 
 @Service
 @ConditionalOnProperty(prefix = "consent.resend", name = "enabled", havingValue = "true")
@@ -16,18 +19,21 @@ public class GuardianNoticeDispatchService {
 
     private static final ZoneId SERVICE_ZONE = ZoneId.of("Asia/Seoul");
 
+    private final RequiredTermsConsentReader requiredTermsConsentReader;
     private final GuardianNoticePreparationService preparationService;
     private final ResendEmailClient emailClient;
     private final GuardianNoticeResultService resultService;
     private final String namespace;
 
     public GuardianNoticeDispatchService(
+            RequiredTermsConsentReader requiredTermsConsentReader,
             GuardianNoticePreparationService preparationService,
             ResendEmailClient emailClient,
             GuardianNoticeResultService resultService,
             @Value("${consent.resend.namespace}") String namespace
     ) {
         Assert.hasText(namespace, "Resend 멱등키에 사용할 환경 이름이 필요합니다.");
+        this.requiredTermsConsentReader = requiredTermsConsentReader;
         this.preparationService = preparationService;
         this.emailClient = emailClient;
         this.resultService = resultService;
@@ -40,6 +46,10 @@ public class GuardianNoticeDispatchService {
             Long guardianId, String recipientEmail, OffsetDateTime checkedAt,
             String subject, String text
     ) {
+        if (!requiredTermsConsentReader.hasCompletedRequiredTerms(guardianId)) {
+            throw new BusinessException(ConsentErrorCode.REQUIRED_TERMS_NOT_COMPLETED);
+        }
+
         Long noticeId = preparationService.prepare(guardianId, recipientEmail, checkedAt);
         String idempotencyKey = namespace + "/guardian-notice/" + noticeId;
 

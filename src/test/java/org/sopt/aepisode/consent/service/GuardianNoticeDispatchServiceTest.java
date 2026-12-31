@@ -1,23 +1,23 @@
 package org.sopt.aepisode.consent.service;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
-import static org.mockito.Mockito.when;
-
-import java.time.OffsetDateTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.sopt.aepisode.consent.exception.ConsentErrorCode;
 import org.sopt.aepisode.consent.exception.GuardianEmailSendException;
 import org.sopt.aepisode.consent.exception.GuardianEmailSendException.Outcome;
 import org.sopt.aepisode.consent.infrastructure.resend.ResendEmailClient;
+import org.sopt.aepisode.global.exception.BusinessException;
+
+import java.time.OffsetDateTime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class GuardianNoticeDispatchServiceTest {
@@ -40,17 +40,20 @@ class GuardianNoticeDispatchServiceTest {
     @Mock
     private GuardianNoticeResultService resultService;
 
+    @Mock
+    private RequiredTermsConsentReader requiredTermsConsentReader;
+
     private GuardianNoticeDispatchService service;
 
     @BeforeEach
     void setUp() {
         service = new GuardianNoticeDispatchService(
-                preparationService, emailClient, resultService, "test");
-        when(preparationService.prepare(GUARDIAN_ID, EMAIL, CHECKED_AT)).thenReturn(NOTICE_ID);
+                requiredTermsConsentReader, preparationService, emailClient, resultService, "test");
     }
 
     @Test
     void 발송이_접수되면_저장된_성공_시각을_기준으로_재발송_가능_시각을_반환한다() {
+        givenReadyToSend();
         OffsetDateTime recordedAt = CHECKED_AT.plusSeconds(3);
         when(emailClient.send(KEY, EMAIL, SUBJECT, TEXT)).thenReturn("email-123");
         when(resultService.recordSent(eq(NOTICE_ID), any(OffsetDateTime.class)))
@@ -67,6 +70,7 @@ class GuardianNoticeDispatchServiceTest {
 
     @Test
     void 최초_발송이_거절되면_거절을_기록하고_오류를_전달한다() {
+        givenReadyToSend();
         var rejection = new GuardianEmailSendException(Outcome.REJECTED);
         when(emailClient.send(KEY, EMAIL, SUBJECT, TEXT)).thenThrow(rejection);
 
@@ -79,6 +83,7 @@ class GuardianNoticeDispatchServiceTest {
 
     @Test
     void 발송_결과가_미확정이면_이력을_대기로_유지하고_오류를_전달한다() {
+        givenReadyToSend();
         var unknown = new GuardianEmailSendException(Outcome.UNKNOWN);
         when(emailClient.send(KEY, EMAIL, SUBJECT, TEXT)).thenThrow(unknown);
 
@@ -86,5 +91,22 @@ class GuardianNoticeDispatchServiceTest {
                 .isSameAs(unknown);
 
         verifyNoInteractions(resultService);
+    }
+
+    @Test
+    void 필수_약관_동의를_마치지_않으면_발송_이력을_만들거나_메일을_보내지_않는다() {
+        when(requiredTermsConsentReader.hasCompletedRequiredTerms(GUARDIAN_ID)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.dispatch(GUARDIAN_ID, EMAIL, CHECKED_AT, SUBJECT, TEXT))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode())
+                                .isEqualTo(ConsentErrorCode.REQUIRED_TERMS_NOT_COMPLETED));
+
+        verifyNoInteractions(preparationService, emailClient, resultService);
+    }
+
+    private void givenReadyToSend() {
+        when(requiredTermsConsentReader.hasCompletedRequiredTerms(GUARDIAN_ID)).thenReturn(true);
+        when(preparationService.prepare(GUARDIAN_ID, EMAIL, CHECKED_AT)).thenReturn(NOTICE_ID);
     }
 }
