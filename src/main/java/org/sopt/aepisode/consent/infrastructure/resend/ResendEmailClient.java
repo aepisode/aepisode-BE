@@ -53,7 +53,7 @@ public class ResendEmailClient {
             return result.id();
         } catch (RestClientResponseException exception) {
             Outcome outcome = switch (exception.getStatusCode().value()) {
-                case 400, 401, 403, 422 -> Outcome.REJECTED;
+                case 400, 401, 403, 422, 429 -> Outcome.REJECTED;
                 default -> Outcome.UNKNOWN;
             };
             throw new GuardianEmailSendException(outcome);

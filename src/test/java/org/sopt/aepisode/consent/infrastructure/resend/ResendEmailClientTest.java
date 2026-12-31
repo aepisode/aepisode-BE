@@ -94,6 +94,14 @@ class ResendEmailClientTest {
         assertSendFailed(Outcome.UNKNOWN);
     }
 
+    @Test
+    void Resend가_요청_한도_초과를_반환하면_발송_거절로_처리한다() {
+        server.expect(requestTo(URL))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+
+        assertSendFailed(Outcome.REJECTED);
+    }
+
     // 기존 테스트 도우미
     private String sendEmail() {
         return client.send(IDEMPOTENCY_KEY, "parent@example.com", "테스트 제목", "테스트 본문");
