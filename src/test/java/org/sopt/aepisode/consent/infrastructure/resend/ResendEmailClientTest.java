@@ -2,7 +2,8 @@ package org.sopt.aepisode.consent.infrastructure.resend;
 
 import org.junit.jupiter.api.Test;
 import org.sopt.aepisode.consent.exception.ConsentErrorCode;
-import org.sopt.aepisode.global.exception.BusinessException;
+import org.sopt.aepisode.consent.exception.GuardianEmailSendException;
+import org.sopt.aepisode.consent.exception.GuardianEmailSendException.Outcome;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -56,7 +57,7 @@ class ResendEmailClientTest {
         server.expect(requestTo(URL))
                 .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
-        assertSendFailed();
+        assertSendFailed(Outcome.UNKNOWN);
     }
 
     @Test
@@ -64,7 +65,7 @@ class ResendEmailClientTest {
         server.expect(requestTo(URL))
                 .andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY));
 
-        assertSendFailed();
+        assertSendFailed(Outcome.REJECTED);
     }
 
     @Test
@@ -72,7 +73,7 @@ class ResendEmailClientTest {
         server.expect(requestTo(URL))
                 .andRespond(withException(new SocketTimeoutException()));
 
-        assertSendFailed();
+        assertSendFailed(Outcome.UNKNOWN);
     }
 
     @Test
@@ -85,15 +86,25 @@ class ResendEmailClientTest {
         server.verify();
     }
 
+    @Test
+    void 메일_서버가_내부_오류를_반환하면_발송_결과를_미확정으로_처리한다() {
+        server.expect(requestTo(URL))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertSendFailed(Outcome.UNKNOWN);
+    }
+
     // 기존 테스트 도우미
     private String sendEmail() {
         return client.send(IDEMPOTENCY_KEY, "parent@example.com", "테스트 제목", "테스트 본문");
     }
 
-    private void assertSendFailed() {
+    private void assertSendFailed(Outcome expectedOutcome) {
         assertThatThrownBy(this::sendEmail)
-                .isInstanceOfSatisfying(BusinessException.class, exception ->
-                        assertThat(exception.getErrorCode()).isEqualTo(ConsentErrorCode.EMAIL_SEND_FAILED));
+                .isInstanceOfSatisfying(GuardianEmailSendException.class, exception -> {
+                    assertThat(exception.getErrorCode()).isEqualTo(ConsentErrorCode.EMAIL_SEND_FAILED);
+                    assertThat(exception.getOutcome()).isEqualTo(expectedOutcome);
+                });
         server.verify();
     }
 }

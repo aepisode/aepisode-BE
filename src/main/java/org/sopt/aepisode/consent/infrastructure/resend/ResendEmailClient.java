@@ -1,15 +1,17 @@
 package org.sopt.aepisode.consent.infrastructure.resend;
 
-import java.util.List;
-import org.sopt.aepisode.consent.exception.ConsentErrorCode;
-import org.sopt.aepisode.global.exception.BusinessException;
+import org.sopt.aepisode.consent.exception.GuardianEmailSendException;
+import org.sopt.aepisode.consent.exception.GuardianEmailSendException.Outcome;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestOperations;
+
+import java.util.List;
 
 public class ResendEmailClient {
 
@@ -45,12 +47,18 @@ public class ResendEmailClient {
 
             if (!response.getStatusCode().is2xxSuccessful()
                     || result == null || !StringUtils.hasText(result.id())) {
-                throw new BusinessException(ConsentErrorCode.EMAIL_SEND_FAILED);
+                throw new GuardianEmailSendException(Outcome.UNKNOWN);
             }
 
             return result.id();
+        } catch (RestClientResponseException exception) {
+            Outcome outcome = switch (exception.getStatusCode().value()) {
+                case 400, 401, 403, 422 -> Outcome.REJECTED;
+                default -> Outcome.UNKNOWN;
+            };
+            throw new GuardianEmailSendException(outcome);
         } catch (RestClientException exception) {
-            throw new BusinessException(ConsentErrorCode.EMAIL_SEND_FAILED);
+            throw new GuardianEmailSendException(Outcome.UNKNOWN);
         }
     }
 
@@ -61,5 +69,6 @@ public class ResendEmailClient {
         }
     }
 
-    private record SendEmailResponse(String id) {}
+    private record SendEmailResponse(String id) {
+    }
 }
