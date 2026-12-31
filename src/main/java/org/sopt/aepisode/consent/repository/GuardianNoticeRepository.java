@@ -11,4 +11,6 @@ public interface GuardianNoticeRepository extends JpaRepository<GuardianNotice, 
 
     Optional<GuardianNotice> findFirstByGuardianIdAndStatusOrderBySentAtDescIdDesc(
             Long guardianId, GuardianNoticeStatus status);
+
+    boolean existsByGuardianIdAndStatus(Long guardianId, GuardianNoticeStatus status);
 }
