@@ -23,6 +23,12 @@ resource "aws_iam_role_policy" "app_server_uploads" {
         Effect   = "Allow"
         Action   = "s3:PutObject"
         Resource = "${aws_s3_bucket.uploads.arn}/uploads/*"
+      },
+      {
+        Sid      = "GetUploadObjects"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${aws_s3_bucket.uploads.arn}/uploads/*"
       }
     ]
   })
