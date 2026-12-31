@@ -55,3 +55,4 @@ consent:
     enabled: ${RESEND_ENABLED:false}
     api-key: ${RESEND_API_KEY:}
     from: ${RESEND_FROM:}
+    namespace: ${RESEND_NAMESPACE:}
