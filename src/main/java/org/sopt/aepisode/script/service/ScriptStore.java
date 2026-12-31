@@ -54,17 +54,25 @@ public class ScriptStore {
 		if (generating) {
 			throw new BusinessException(ScriptErrorCode.ALREADY_GENERATING);
 		}
+		checkDailyLimit(guardianId);
+	}
+
+	@Transactional
+	public Script create(Long guardianId, String requestKey, String worry) {
+		Script script = scriptRepository.saveAndFlush(new Script(guardianId, requestKey, worry));
+		// 고민을 확인하는 사이 다른 대본이 완성돼 횟수를 다 썼을 수 있다.
+		// 저장에 성공했다면 만드는 중인 다른 대본이 없으므로, 이 뒤로는 횟수가 늘지 않는다.
+		checkDailyLimit(guardianId);
+		return script;
+	}
+
+	private void checkDailyLimit(Long guardianId) {
 		int usedCount = scriptDailyUsageRepository.findByGuardianIdAndUsageDate(guardianId, LocalDate.now(KOREA))
 				.map(ScriptDailyUsage::getGenerationCount)
 				.orElse(0);
 		if (usedCount >= properties.dailyLimit()) {
 			throw new BusinessException(ScriptErrorCode.DAILY_LIMIT_EXCEEDED);
 		}
-	}
-
-	@Transactional
-	public Script create(Long guardianId, String requestKey, String worry) {
-		return scriptRepository.saveAndFlush(new Script(guardianId, requestKey, worry));
 	}
 
 	// 이미 시작했거나 끝난 작업이면 비어 있다. 같은 메시지가 두 번 와도 AI를 한 번만 부른다.

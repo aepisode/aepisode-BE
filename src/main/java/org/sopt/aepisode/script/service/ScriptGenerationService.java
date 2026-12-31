@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.sopt.aepisode.child.service.ChildService;
 import org.sopt.aepisode.global.ai.exception.AiDisabledException;
+import org.sopt.aepisode.global.ai.service.AiSwitch;
 import org.sopt.aepisode.script.domain.Script;
 import org.sopt.aepisode.script.domain.ScriptContent;
 import org.sopt.aepisode.script.domain.ScriptFailReason;
@@ -25,6 +26,7 @@ public class ScriptGenerationService {
 	private static final int MAX_ATTEMPTS = 2;
 
 	private final ScriptStore scriptStore;
+	private final AiSwitch aiSwitch;
 	private final ChildService childService;
 	private final ScriptWriter scriptWriter;
 	private final ContentSafetyChecker contentSafetyChecker;
@@ -36,7 +38,10 @@ public class ScriptGenerationService {
 			return;
 		}
 		try {
-			scriptStore.complete(scriptId, writeScript(started.get()));
+			ScriptContent content = writeScript(started.get());
+			// 마지막 AI 응답을 기다리는 동안 AI를 껐어도 완성하지 않는다.
+			aiSwitch.checkEnabled();
+			scriptStore.complete(scriptId, content);
 		} catch (UnsafeScriptException exception) {
 			fail(scriptId, ScriptFailReason.UNSAFE_CONTENT, exception);
 		} catch (RuntimeException exception) {

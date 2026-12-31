@@ -51,21 +51,15 @@ public class ScriptService {
 		consentService.checkExternalAiConsent(guardianId);
 		starService.checkHasStar(guardianId);
 		childService.getProfile(guardianId);
-		try {
-			scriptStore.checkCanCreate(guardianId);
-		} catch (BusinessException exception) {
-			// 위에서 키를 찾은 직후 같은 요청이 저장됐을 수 있다. 그러면 거부하지 않고 그 결과를 준다.
-			return findAccepted(guardianId, requestKey).orElseThrow(() -> exception);
-		}
-		// 비용이 드는 AI 확인은 다른 조건을 모두 통과한 뒤 마지막에 한다.
-		worryCheckLimiter.acquire(guardianId);
-		checkWorryIsSafe(worry);
-
 		Script script;
 		try {
+			scriptStore.checkCanCreate(guardianId);
+			// 비용이 드는 AI 확인은 다른 조건을 모두 통과한 뒤 마지막에 한다.
+			worryCheckLimiter.acquire(guardianId);
+			checkWorryIsSafe(worry);
 			script = scriptStore.create(guardianId, requestKey, worry);
-		} catch (DataIntegrityViolationException exception) {
-			// 동시에 온 요청이 먼저 저장했다. 같은 요청이면 그 결과를 주고, 다른 요청이면 만드는 중으로 답한다.
+		} catch (BusinessException | DataIntegrityViolationException exception) {
+			// 확인하는 사이 같은 요청이 먼저 저장됐을 수 있다. 그러면 거부하지 않고 그 결과를 준다.
 			return findAccepted(guardianId, requestKey).orElseThrow(() -> isAlreadyGenerating(exception)
 					? new BusinessException(ScriptErrorCode.ALREADY_GENERATING)
 					: exception);
@@ -83,7 +77,7 @@ public class ScriptService {
 				.map(script -> CreateScriptResponse.accepted(script.getId()));
 	}
 
-	private boolean isAlreadyGenerating(DataIntegrityViolationException exception) {
+	private boolean isAlreadyGenerating(RuntimeException exception) {
 		return exception.getCause() instanceof ConstraintViolationException violation
 				&& ONE_GENERATING_INDEX.equals(violation.getConstraintName());
 	}

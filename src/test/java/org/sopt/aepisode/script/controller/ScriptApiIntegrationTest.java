@@ -26,11 +26,13 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -237,11 +239,22 @@ class ScriptApiIntegrationTest {
 		create(UUID.randomUUID(), WORRY).andExpect(status().isAccepted());
 		Long scriptId = onlyScriptId();
 
-		try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+		CountDownLatch writing = new CountDownLatch(1);
+		CountDownLatch secondDone = new CountDownLatch(1);
+		when(scriptWriter.write(any())).thenAnswer(invocation -> {
+			writing.countDown();
+			// 두 번째 작업이 잘못 시작해 여기로 오면 기다리다 끝나고, 아래 호출 횟수 확인에서 실패한다.
+			secondDone.await(5, TimeUnit.SECONDS);
+			return "초안";
+		});
+
+		try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
 			Future<?> first = executor.submit(() -> scriptGenerationService.generate(scriptId));
-			Future<?> second = executor.submit(() -> scriptGenerationService.generate(scriptId));
+			assertThat(writing.await(5, TimeUnit.SECONDS)).isTrue();
+			scriptGenerationService.generate(scriptId);
+			assertThat(scriptStatus(scriptId)).isEqualTo("GENERATING");
+			secondDone.countDown();
 			first.get();
-			second.get();
 		}
 		scriptGenerationService.generate(scriptId);
 
@@ -380,6 +393,40 @@ class ScriptApiIntegrationTest {
 				.andExpect(jsonPath("$.data.scriptId").value(onlyScriptId()));
 	}
 
+	@ParameterizedTest
+	@ValueSource(booleans = {true, false})
+	void 고민_확인이_실패해도_그_사이_같은_요청이_저장됐으면_그_대본_ID를_준다(boolean timeout) throws Exception {
+		holdGeneration();
+		UUID key = UUID.randomUUID();
+		when(safetyChecker.isSafeWorry(anyString())).thenAnswer(invocation -> {
+			scriptStore.create(guardianId, key.toString(), WORRY);
+			if (timeout) {
+				throw new ScriptAiException("시간 초과", true);
+			}
+			return false;
+		});
+
+		create(key, WORRY).andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.data.scriptId").value(onlyScriptId()));
+	}
+
+	@Test
+	void 고민을_확인하는_사이_하루_횟수를_다_쓰면_접수하지_않는다() throws Exception {
+		LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+		saveUsage(today, DAILY_LIMIT - 1);
+		holdGeneration();
+		when(safetyChecker.isSafeWorry(anyString())).thenAnswer(invocation -> {
+			Long otherId = scriptStore.create(guardianId, UUID.randomUUID().toString(), WORRY).getId();
+			scriptStore.complete(otherId, ScriptFixtures.content());
+			return true;
+		});
+
+		expectError(create(UUID.randomUUID(), WORRY), 429, "SCRIPT_429_002");
+
+		assertThat(scriptStatus(onlyScriptId())).isEqualTo("READY");
+		assertThat(usedCount()).isEqualTo(DAILY_LIMIT);
+	}
+
 	@Test
 	void 고민에_NUL_문자가_있으면_지우고_접수한다() throws Exception {
 		holdGeneration();
@@ -512,6 +559,7 @@ class ScriptApiIntegrationTest {
 
 	@Test
 	void 하루_횟수를_다_쓰면_429로_거부하고_어제_횟수는_세지_않는다() throws Exception {
+		holdGeneration();
 		LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
 		saveUsage(today.minusDays(1), DAILY_LIMIT);
 		saveUsage(today, DAILY_LIMIT);

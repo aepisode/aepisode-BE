@@ -60,6 +60,9 @@ class ScriptContentValidatorTest {
 				withChoice(new Choice("질문", List.of(good))),
 				withChoice(new Choice("질문", List.of(good,
 						new Option(bad.label(), true, bad.scenes(), bad.parentGuide())))),
+				withChoice(new Choice("질문", List.of(
+						new Option(good.label(), false, good.scenes(), good.parentGuide()),
+						new Option(bad.label(), true, bad.scenes(), bad.parentGuide())))),
 				withChoice(new Choice("질문", List.of(good, new Option(bad.label(), false, bad.scenes(), null)))),
 				withChoice(new Choice("질문", List.of(bad, good)))
 		);

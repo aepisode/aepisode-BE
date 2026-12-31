@@ -17,6 +17,7 @@ import org.sopt.aepisode.child.domain.Gender;
 import org.sopt.aepisode.child.service.ChildProfile;
 import org.sopt.aepisode.child.service.ChildService;
 import org.sopt.aepisode.global.ai.exception.AiDisabledException;
+import org.sopt.aepisode.global.ai.service.AiSwitch;
 import org.sopt.aepisode.script.ScriptFixtures;
 import org.sopt.aepisode.script.domain.Script;
 import org.sopt.aepisode.script.domain.ScriptContent;
@@ -29,11 +30,12 @@ class ScriptGenerationServiceTest {
 	private static final ScriptContent CONTENT = ScriptFixtures.content();
 
 	private final ScriptStore scriptStore = mock(ScriptStore.class);
+	private final AiSwitch aiSwitch = mock(AiSwitch.class);
 	private final ChildService childService = mock(ChildService.class);
 	private final ScriptWriter scriptWriter = mock(ScriptWriter.class);
 	private final ContentSafetyChecker safetyChecker = mock(ContentSafetyChecker.class);
 	private final ScriptGenerationService service =
-			new ScriptGenerationService(scriptStore, childService, scriptWriter, safetyChecker);
+			new ScriptGenerationService(scriptStore, aiSwitch, childService, scriptWriter, safetyChecker);
 
 	@BeforeEach
 	void setUp() {
@@ -101,6 +103,16 @@ class ScriptGenerationServiceTest {
 		service.generate(SCRIPT_ID);
 
 		verify(scriptWriter, times(1)).review(any(), any());
+		verify(scriptStore).fail(SCRIPT_ID, ScriptFailReason.AI_ERROR);
+		verify(scriptStore, never()).complete(any(), any());
+	}
+
+	@Test
+	void 마지막_AI_응답을_기다리는_동안_AI를_끄면_완성하지_않는다() {
+		doThrow(new AiDisabledException()).when(aiSwitch).checkEnabled();
+
+		service.generate(SCRIPT_ID);
+
 		verify(scriptStore).fail(SCRIPT_ID, ScriptFailReason.AI_ERROR);
 		verify(scriptStore, never()).complete(any(), any());
 	}

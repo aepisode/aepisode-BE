@@ -17,6 +17,8 @@ final class ScriptContentValidator {
 
 	private static final List<String> COMMON_SCENES = List.of("c1", "c2", "c3", "c4", "c5");
 	private static final List<List<String>> OPTION_SCENES = List.of(List.of("a1", "a2"), List.of("b1", "b2"));
+	// 프롬프트가 첫 번째 선택지를 고민을 해결하는 행동으로 정한다.
+	private static final int DESIRABLE_INDEX = 0;
 	private static final Set<String> EMOTIONS = Set.of("normal", "happy", "sad");
 	private static final String MAIN_ROLE = "main";
 	// 앱이 {아이이름}을 채워 보여주는 고정 문장이다.
@@ -45,10 +47,10 @@ final class ScriptContentValidator {
 		List<Option> options = content.choice().options();
 		for (int index = 0; index < options.size(); index++) {
 			Option option = options.get(index);
-			check(hasText(option.label()) && option.desirable() != null && hasGuide(option.parentGuide()), "선택지");
+			check(hasText(option.label()) && Boolean.valueOf(index == DESIRABLE_INDEX).equals(option.desirable())
+					&& hasGuide(option.parentGuide()), "선택지");
 			checkScenes(option.scenes(), OPTION_SCENES.get(index), characterIds, placeIds);
 		}
-		check(options.stream().filter(Option::desirable).count() == 1, "바람직한 선택지 개수");
 
 		// 고정된 값은 AI가 조금 다르게 써도 실패로 보지 않고 서버 값으로 맞춘다.
 		return new ScriptContent(content.title(), ageGroup, content.characters(), content.places(),
