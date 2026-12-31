@@ -8,6 +8,8 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
+import java.util.Arrays;
+
 @Component
 @Profile("dev")
 public class S3Uploader {
@@ -23,6 +25,11 @@ public class S3Uploader {
 
     public String upload(String relativePath, byte[] content, String contentType) {
         Assert.hasText(relativePath, "업로드할 파일 경로가 필요합니다.");
+        Assert.isTrue(!relativePath.startsWith("/"), "업로드 경로는 상대 경로여야 합니다.");
+        Assert.isTrue(!relativePath.startsWith("uploads/"), "업로드 경로에 uploads/ 접두사를 포함할 수 없습니다.");
+        Assert.isTrue(!Arrays.asList(relativePath.split("/")).contains(".."),
+                "업로드 경로에 상위 경로(..)를 포함할 수 없습니다.");
+
         Assert.isTrue(content != null && content.length > 0, "업로드할 파일이 비어 있습니다.");
         Assert.hasText(contentType, "콘텐츠 타입이 필요합니다.");
 

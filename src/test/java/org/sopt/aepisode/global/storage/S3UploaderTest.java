@@ -5,6 +5,8 @@ import java.io.IOException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -76,5 +78,14 @@ class S3UploaderTest {
 
         assertThatThrownBy(() -> uploader.upload(PATH, new byte[]{1}, CONTENT_TYPE))
                 .isSameAs(failure);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/stories/a.png", "uploads/a.png", "stories/../a.png"})
+    void 잘못된_경로를_전달하면_예외가_발생하고_S3를_호출하지_않는다(String invalidPath) {
+        assertThatThrownBy(() -> uploader.upload(invalidPath, new byte[]{1}, CONTENT_TYPE))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verifyNoInteractions(s3Client);
     }
 }
