@@ -5,5 +5,6 @@ public enum StoryStatus {
     PENDING,
     PROCESSING,
     COMPLETED,
+    REJECTED,
     FAILED
 }

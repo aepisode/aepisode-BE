@@ -24,6 +24,9 @@ public class Story extends BaseTimeEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(updatable = false)
+    private Long ownerId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, updatable = false, length = 100)
     private StoryKind kind;
