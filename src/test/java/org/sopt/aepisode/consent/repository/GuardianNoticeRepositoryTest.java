@@ -1,10 +1,6 @@
 package org.sopt.aepisode.consent.repository;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import jakarta.persistence.EntityManager;
-import java.time.OffsetDateTime;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.sopt.aepisode.consent.domain.GuardianNotice;
 import org.sopt.aepisode.consent.domain.GuardianNoticeStatus;
@@ -17,6 +13,12 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -101,12 +103,63 @@ class GuardianNoticeRepositoryTest {
                 guardianId, GuardianNoticeStatus.SENT)).isEmpty();
     }
 
+    @Test
+    void 대기_이력의_발송이_성공하면_같은_행에_성공_상태와_발송_시각을_저장한다() {
+        Long guardianId = insertGuardian();
+        GuardianNotice pending = repository.save(
+                GuardianNotice.pending(guardianId, EMAIL, CHECKED_AT));
+        Long noticeId = pending.getId();
+        flushAndClear();
+
+        GuardianNotice stored = repository.findById(noticeId).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(GuardianNoticeStatus.PENDING);
+        assertThat(stored.getSentAt()).isNull();
+
+        OffsetDateTime sentAt = CHECKED_AT.plusSeconds(2);
+        stored.markSent(sentAt);
+        flushAndClear();
+
+        GuardianNotice result = repository.findById(noticeId).orElseThrow();
+        assertThat(result.getStatus()).isEqualTo(GuardianNoticeStatus.SENT);
+        assertThat(result.getSentAt().toInstant()).isEqualTo(sentAt.toInstant());
+    }
+
+    @Test
+    void 대기_이력의_발송이_거절되면_같은_행에_실패_상태만_저장한다() {
+        Long guardianId = insertGuardian();
+        GuardianNotice pending = repository.save(
+                GuardianNotice.pending(guardianId, EMAIL, CHECKED_AT));
+        Long noticeId = pending.getId();
+        flushAndClear();
+
+        GuardianNotice stored = repository.findById(noticeId).orElseThrow();
+        stored.markFailed();
+        flushAndClear();
+
+        GuardianNotice result = repository.findById(noticeId).orElseThrow();
+        assertThat(result.getStatus()).isEqualTo(GuardianNoticeStatus.FAILED);
+        assertThat(result.getSentAt()).isNull();
+    }
+
+    @Test
+    void 이미_성공한_발송_이력은_실패로_덮어쓸_수_없다() {
+        GuardianNotice notice = GuardianNotice.pending(1L, EMAIL, CHECKED_AT);
+        OffsetDateTime sentAt = CHECKED_AT.plusSeconds(2);
+        notice.markSent(sentAt);
+
+        assertThatThrownBy(notice::markFailed)
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(notice.getStatus()).isEqualTo(GuardianNoticeStatus.SENT);
+        assertThat(notice.getSentAt()).isEqualTo(sentAt);
+    }
+
     private Long insertGuardian() {
         return jdbc.queryForObject("""
-				INSERT INTO guardian (provider, subject, status, created_at, updated_at)
-				VALUES ('GOOGLE', ?, 'ACTIVE', now(), now())
-				RETURNING id
-				""", Long.class, UUID.randomUUID().toString());
+                INSERT INTO guardian (provider, subject, status, created_at, updated_at)
+                VALUES ('GOOGLE', ?, 'ACTIVE', now(), now())
+                RETURNING id
+                """, Long.class, UUID.randomUUID().toString());
     }
 
     private void flushAndClear() {

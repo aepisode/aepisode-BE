@@ -35,13 +35,12 @@ public class GuardianNotice extends BaseTimeEntity {
     private String recipientEmail;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, updatable = false, length = 100)
+    @Column(nullable = false, length = 100)
     private GuardianNoticeStatus status;
 
     @Column(nullable = false, updatable = false)
     private OffsetDateTime legalGuardianCheckedAt;
 
-    @Column(updatable = false)
     private OffsetDateTime sentAt;
 
     private OffsetDateTime repliedAt;
@@ -67,5 +66,28 @@ public class GuardianNotice extends BaseTimeEntity {
                                         OffsetDateTime legalGuardianCheckedAt) {
         return new GuardianNotice(guardianId, recipientEmail, legalGuardianCheckedAt,
                 GuardianNoticeStatus.FAILED, null);
+    }
+
+    public static GuardianNotice pending(Long guardianId, String recipientEmail,
+                                         OffsetDateTime legalGuardianCheckedAt) {
+        return new GuardianNotice(guardianId, recipientEmail, legalGuardianCheckedAt,
+                GuardianNoticeStatus.PENDING, null);
+    }
+
+    public void markSent(OffsetDateTime sentAt) {
+        requirePending();
+        this.sentAt = Objects.requireNonNull(sentAt, "발송 성공 시각이 필요합니다.");
+        this.status = GuardianNoticeStatus.SENT;
+    }
+
+    public void markFailed() {
+        requirePending();
+        this.status = GuardianNoticeStatus.FAILED;
+    }
+
+    private void requirePending() {
+        if (status != GuardianNoticeStatus.PENDING) {
+            throw new IllegalStateException("발송 대기 중인 이력만 결과를 기록할 수 있습니다.");
+        }
     }
 }
