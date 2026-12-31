@@ -18,6 +18,7 @@ import org.sopt.aepisode.global.storage.FileUrlProvider;
 import org.sopt.aepisode.story.domain.Story;
 import org.sopt.aepisode.story.dto.response.GetRecommendedStoriesResponse.StoryItem;
 import org.sopt.aepisode.story.repository.StoryRepository;
+import org.sopt.aepisode.viewing.service.ViewingService;
 import org.springframework.data.domain.Limit;
 
 @ExtendWith(MockitoExtension.class)
@@ -25,6 +26,9 @@ class StoryServiceTest {
 
     @Mock
     private StoryRepository storyRepository;
+
+    @Mock
+    private ViewingService viewingService;
 
     @Mock
     private FileUrlProvider fileUrlProvider;

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.sopt.aepisode.auth.config.JwtConfig;
 import org.sopt.aepisode.auth.config.SecurityConfig;
 import org.sopt.aepisode.auth.service.AuthSessionService;
+import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.sopt.aepisode.story.dto.response.GetRecommendedStoriesResponse;
 import org.sopt.aepisode.story.dto.response.GetRecommendedStoriesResponse.StoryItem;
 import org.sopt.aepisode.story.service.StoryService;
@@ -40,6 +41,9 @@ class StoryControllerTest {
 
     @MockitoBean
     private AuthSessionService authSessionService;
+
+    @MockitoBean
+    private AuthenticatedUserService authenticatedUserService;
 
     @Test
     void 추천_동화를_요청하면_명세의_필드로_목록을_반환한다() throws Exception {
