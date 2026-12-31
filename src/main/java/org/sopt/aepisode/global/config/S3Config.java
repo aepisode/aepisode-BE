@@ -7,6 +7,8 @@ import org.springframework.context.annotation.Profile;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 
+import java.time.Duration;
+
 @Configuration
 @Profile("dev")
 public class S3Config {
@@ -15,6 +17,9 @@ public class S3Config {
     public S3Client s3Client(@Value("${app.s3.region}") String region) {
         return S3Client.builder()
                 .region(Region.of(region))
+                .overrideConfiguration(config -> config
+                        .apiCallAttemptTimeout(Duration.ofSeconds(10))
+                        .apiCallTimeout(Duration.ofSeconds(30)))
                 .build();
     }
 }
