@@ -1,0 +1,17 @@
+package org.sopt.aepisode.consent.exception;
+
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import org.sopt.aepisode.global.exception.ErrorCode;
+import org.springframework.http.HttpStatus;
+
+@Getter
+@RequiredArgsConstructor
+public enum ConsentErrorCode implements ErrorCode {
+    INVALID_EMAIL(HttpStatus.BAD_REQUEST, "CONSENT_400_002", "올바른 이메일 주소를 입력해 주세요."),
+    LEGAL_GUARDIAN_CONFIRMATION_REQUIRED(HttpStatus.BAD_REQUEST, "CONSENT_400_003", "법정대리인 확인이 필요합니다.");
+
+    private final HttpStatus httpStatus;
+    private final String code;
+    private final String message;
+}
