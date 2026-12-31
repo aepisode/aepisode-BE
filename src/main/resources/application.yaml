@@ -56,3 +56,5 @@ consent:
     api-key: ${RESEND_API_KEY:}
     from: ${RESEND_FROM:}
     namespace: ${RESEND_NAMESPACE:}
+    subject: ${GUARDIAN_CONSENT_EMAIL_SUBJECT:}
+    text: ${GUARDIAN_CONSENT_EMAIL_TEXT:}

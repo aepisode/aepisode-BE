@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.sopt.aepisode.auth.service.AuthenticatedUserService;
+import org.sopt.aepisode.consent.dto.request.SendGuardianConsentEmailRequest;
 import org.sopt.aepisode.consent.exception.ConsentErrorCode;
 import org.sopt.aepisode.consent.exception.GuardianEmailSendException;
 import org.sopt.aepisode.consent.exception.GuardianEmailSendException.Outcome;
@@ -43,12 +45,27 @@ class GuardianNoticeDispatchServiceTest {
     @Mock
     private RequiredTermsConsentReader requiredTermsConsentReader;
 
+    @Mock
+    private AuthenticatedUserService authenticatedUserService;
+
+    @Mock
+    private GuardianConsentEmailValidator requestValidator;
+
     private GuardianNoticeDispatchService service;
 
     @BeforeEach
     void setUp() {
         service = new GuardianNoticeDispatchService(
-                requiredTermsConsentReader, preparationService, emailClient, resultService, "test");
+                requiredTermsConsentReader,
+                preparationService,
+                emailClient,
+                resultService,
+                authenticatedUserService,
+                requestValidator,
+                "test",
+                SUBJECT,
+                TEXT
+        );
     }
 
     @Test
@@ -103,6 +120,19 @@ class GuardianNoticeDispatchServiceTest {
                                 .isEqualTo(ConsentErrorCode.REQUIRED_TERMS_NOT_COMPLETED));
 
         verifyNoInteractions(preparationService, emailClient, resultService);
+    }
+
+    @Test
+    void 요청값_검증에_실패하면_약관_조회와_발송_준비를_진행하지_않는다() {
+        var request = new SendGuardianConsentEmailRequest("invalid", true);
+        var invalidEmail = new BusinessException(ConsentErrorCode.INVALID_EMAIL);
+
+        when(authenticatedUserService.getCurrentUserId()).thenReturn(GUARDIAN_ID);
+        doThrow(invalidEmail).when(requestValidator).validate(request);
+
+        assertThatThrownBy(() -> service.send(request)).isSameAs(invalidEmail);
+
+        verifyNoInteractions(requiredTermsConsentReader, preparationService, emailClient, resultService);
     }
 
     private void givenReadyToSend() {

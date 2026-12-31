@@ -1,5 +1,7 @@
 package org.sopt.aepisode.consent.service;
 
+import org.sopt.aepisode.auth.service.AuthenticatedUserService;
+import org.sopt.aepisode.consent.dto.request.SendGuardianConsentEmailRequest;
 import org.sopt.aepisode.consent.dto.response.SendGuardianConsentEmailResponse;
 import org.sopt.aepisode.consent.exception.ConsentErrorCode;
 import org.sopt.aepisode.consent.exception.GuardianEmailSendException;
@@ -24,20 +26,48 @@ public class GuardianNoticeDispatchService {
     private final ResendEmailClient emailClient;
     private final GuardianNoticeResultService resultService;
     private final String namespace;
+    private final AuthenticatedUserService authenticatedUserService;
+    private final GuardianConsentEmailValidator requestValidator;
+    private final String subject;
+    private final String text;
 
     public GuardianNoticeDispatchService(
             RequiredTermsConsentReader requiredTermsConsentReader,
             GuardianNoticePreparationService preparationService,
             ResendEmailClient emailClient,
             GuardianNoticeResultService resultService,
-            @Value("${consent.resend.namespace}") String namespace
+            AuthenticatedUserService authenticatedUserService,
+            GuardianConsentEmailValidator requestValidator,
+            @Value("${consent.resend.namespace}") String namespace,
+            @Value("${consent.resend.subject}") String subject,
+            @Value("${consent.resend.text}") String text
     ) {
         Assert.hasText(namespace, "Resend 멱등키에 사용할 환경 이름이 필요합니다.");
+        Assert.hasText(subject, "보호자 동의 메일 제목이 필요합니다.");
+        Assert.hasText(text, "보호자 동의 메일 본문이 필요합니다.");
+
         this.requiredTermsConsentReader = requiredTermsConsentReader;
         this.preparationService = preparationService;
         this.emailClient = emailClient;
         this.resultService = resultService;
+        this.authenticatedUserService = authenticatedUserService;
+        this.requestValidator = requestValidator;
         this.namespace = namespace;
+        this.subject = subject;
+        this.text = text;
+    }
+
+    public SendGuardianConsentEmailResponse send(SendGuardianConsentEmailRequest request) {
+        Long guardianId = authenticatedUserService.getCurrentUserId();
+        requestValidator.validate(request);
+
+        return dispatch(
+                guardianId,
+                request.email(),
+                OffsetDateTime.now(SERVICE_ZONE),
+                subject,
+                text
+        );
     }
 
     // 호출 전에 인증된 보호자의 필수 약관 동의와 요청값 검증을 완료해야 한다.
