@@ -37,3 +37,8 @@ output "github_actions_role_arn" {
   description = "GitHub Actions가 ECR에 올릴 때 쓰는 역할 (GitHub Secret AWS_ROLE_ARN에 등록)"
   value       = aws_iam_role.github_push.arn
 }
+
+output "uploads_bucket_name" {
+  description = "개발 환경 파일 업로드용 S3 버킷 이름"
+  value       = aws_s3_bucket.uploads.bucket
+}
