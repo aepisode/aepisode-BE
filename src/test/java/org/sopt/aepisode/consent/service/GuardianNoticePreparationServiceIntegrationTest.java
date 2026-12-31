@@ -12,6 +12,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.sopt.aepisode.consent.exception.ConsentErrorCode;
 import org.sopt.aepisode.global.config.JpaAuditingConfig;
@@ -37,7 +39,8 @@ import org.springframework.transaction.support.TransactionTemplate;
         JpaAuditingConfig.class,
         GuardianService.class,
         GuardianConsentEmailResendGuard.class,
-        GuardianNoticePreparationService.class
+        GuardianNoticePreparationService.class,
+        GuardianNoticeResultService.class
 })
 @ActiveProfiles("test")
 class GuardianNoticePreparationServiceIntegrationTest {
@@ -54,6 +57,12 @@ class GuardianNoticePreparationServiceIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private GuardianNoticeResultService resultService;
+
+    @Autowired
+    private EntityManager entityManager;
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -128,6 +137,37 @@ class GuardianNoticePreparationServiceIntegrationTest {
                 WHERE id = ? AND status = 'PENDING'
                 """, Long.class, secondNoticeId))
                 .isEqualTo(secondGuardianId);
+    }
+
+    @Test
+    void 같은_발송의_성공을_두_번_기록해도_최초_발송_시각을_유지한다() {
+        Long noticeId = preparationService.prepare(insertGuardian(), EMAIL, CHECKED_AT);
+        OffsetDateTime firstSentAt = CHECKED_AT.plusSeconds(2);
+
+        resultService.recordSent(noticeId, firstSentAt);
+        OffsetDateTime recordedAt = resultService.recordSent(noticeId, firstSentAt.plusSeconds(30));
+
+        assertThat(recordedAt.toInstant()).isEqualTo(firstSentAt.toInstant());
+
+        // 다른 결과까지 들어오면 이미 확정된 성공을 덮어쓰지 않는다.
+        assertThatThrownBy(() -> resultService.recordRejected(noticeId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("발송 대기 중인 이력만 결과를 기록할 수 있습니다.");
+    }
+
+    @Test
+    void 같은_발송의_거절을_두_번_기록해도_실패_상태와_빈_발송_시각을_유지한다() {
+        Long noticeId = preparationService.prepare(insertGuardian(), EMAIL, CHECKED_AT);
+
+        resultService.recordRejected(noticeId);
+        resultService.recordRejected(noticeId);
+
+        entityManager.flush();
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM guardian_notice
+            WHERE id = ? AND status = 'FAILED' AND sent_at IS NULL
+            """, Long.class, noticeId))
+                .isEqualTo(1L);
     }
 
     private int currentSessionId() {

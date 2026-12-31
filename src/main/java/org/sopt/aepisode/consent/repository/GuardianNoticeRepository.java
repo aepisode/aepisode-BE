@@ -1,9 +1,14 @@
 package org.sopt.aepisode.consent.repository;
 
 import java.util.Optional;
+
+import jakarta.persistence.LockModeType;
 import org.sopt.aepisode.consent.domain.GuardianNotice;
 import org.sopt.aepisode.consent.domain.GuardianNoticeStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface GuardianNoticeRepository extends JpaRepository<GuardianNotice, Long> {
 
@@ -13,4 +18,8 @@ public interface GuardianNoticeRepository extends JpaRepository<GuardianNotice, 
             Long guardianId, GuardianNoticeStatus status);
 
     boolean existsByGuardianIdAndStatus(Long guardianId, GuardianNoticeStatus status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select n from GuardianNotice n where n.id = :noticeId")
+    Optional<GuardianNotice> findForUpdateById(@Param("noticeId") Long noticeId);
 }
