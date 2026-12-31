@@ -11,7 +11,10 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpTimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -66,6 +69,34 @@ class ResendEmailClientTest {
                 .andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY));
 
         assertSendFailed(Outcome.REJECTED);
+    }
+
+    @Test
+    void 연결이_거부되면_발송_거절로_처리한다() {
+        server.expect(requestTo(URL)).andRespond(withException(new ConnectException()));
+
+        assertSendFailed(Outcome.REJECTED);
+    }
+
+    @Test
+    void 연결_수립_시간이_초과되면_발송_거절로_처리한다() {
+        server.expect(requestTo(URL)).andRespond(withException(new HttpConnectTimeoutException("timeout")));
+
+        assertSendFailed(Outcome.REJECTED);
+    }
+
+    @Test
+    void HTTP_응답_시간이_초과되면_발송_결과를_미확정으로_처리한다() {
+        server.expect(requestTo(URL)).andRespond(withException(new HttpTimeoutException("timeout")));
+
+        assertSendFailed(Outcome.UNKNOWN);
+    }
+
+    @Test
+    void 요청이_충돌하면_발송_결과를_미확정으로_처리한다() {
+        server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.CONFLICT));
+
+        assertSendFailed(Outcome.UNKNOWN);
     }
 
     @Test

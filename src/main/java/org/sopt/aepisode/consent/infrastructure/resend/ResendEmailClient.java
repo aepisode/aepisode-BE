@@ -10,7 +10,10 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestOperations;
+import org.springframework.web.client.ResourceAccessException;
 
+import java.net.ConnectException;
+import java.net.http.HttpConnectTimeoutException;
 import java.util.List;
 
 public class ResendEmailClient {
@@ -57,6 +60,11 @@ public class ResendEmailClient {
                 default -> Outcome.UNKNOWN;
             };
             throw new GuardianEmailSendException(outcome);
+        } catch (ResourceAccessException exception) {
+            // 연결 수립 실패만 거절로 본다. 응답 대기 중 끊겼다면 이미 접수됐을 수 있다.
+            boolean connectionFailed = exception.contains(ConnectException.class)
+                    || exception.contains(HttpConnectTimeoutException.class);
+            throw new GuardianEmailSendException(connectionFailed ? Outcome.REJECTED : Outcome.UNKNOWN);
         } catch (RestClientException exception) {
             throw new GuardianEmailSendException(Outcome.UNKNOWN);
         }
