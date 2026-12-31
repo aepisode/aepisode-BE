@@ -10,7 +10,8 @@ import org.springframework.http.HttpStatus;
 public enum ConsentErrorCode implements ErrorCode {
     INVALID_EMAIL(HttpStatus.BAD_REQUEST, "CONSENT_400_002", "올바른 이메일 주소를 입력해 주세요."),
     LEGAL_GUARDIAN_CONFIRMATION_REQUIRED(HttpStatus.BAD_REQUEST, "CONSENT_400_003", "법정대리인 확인이 필요합니다."),
-    EMAIL_RESEND_TOO_SOON(HttpStatus.TOO_MANY_REQUESTS, "CONSENT_429_001", "잠시 후 다시 보내 주세요.");
+    EMAIL_RESEND_TOO_SOON(HttpStatus.TOO_MANY_REQUESTS, "CONSENT_429_001", "잠시 후 다시 보내 주세요."),
+    EMAIL_SEND_FAILED(HttpStatus.BAD_GATEWAY, "CONSENT_502_001", "메일을 보내지 못했습니다.");
 
     private final HttpStatus httpStatus;
     private final String code;
