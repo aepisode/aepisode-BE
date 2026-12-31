@@ -37,7 +37,7 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
 	implementation 'org.springframework.boot:spring-boot-starter-flyway'
 	implementation 'org.flywaydb:flyway-database-postgresql'
-	// LLM 모델이 확정되면 해당 starter 를 추가 (예: spring-ai-starter-model-openai)
+	implementation 'org.springframework.ai:spring-ai-starter-model-openai'
 
 	runtimeOnly 'org.postgresql:postgresql'
 	developmentOnly 'org.springframework.boot:spring-boot-docker-compose'
