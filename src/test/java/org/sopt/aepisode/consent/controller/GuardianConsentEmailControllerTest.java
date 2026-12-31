@@ -13,6 +13,7 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.auth.config.SecurityConfig;
 import org.sopt.aepisode.auth.service.AuthSessionService;
@@ -124,6 +125,35 @@ class GuardianConsentEmailControllerTest {
                 .andExpect(jsonPath("$.data").value(nullValue()))
                 .andExpect(jsonPath("$.error.code").value("CONSENT_429_001"))
                 .andExpect(jsonPath("$.error.message").value("잠시 후 다시 보내 주세요."));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "invalid            | true  | INVALID_EMAIL                          | 400 | CONSENT_400_002 | 올바른 이메일 주소를 입력해 주세요.",
+            "parent@example.com | false | LEGAL_GUARDIAN_CONFIRMATION_REQUIRED   | 400 | CONSENT_400_003 | 법정대리인 확인이 필요합니다.",
+            "parent@example.com | true  | REQUIRED_TERMS_NOT_COMPLETED           | 409 | CONSENT_409_001 | 약관 동의를 먼저 진행해 주세요.",
+            "parent@example.com | true  | EMAIL_SEND_FAILED                      | 502 | CONSENT_502_001 | 메일을 보내지 못했습니다."
+    })
+    void 발송_서비스가_오류를_반환하면_명세의_HTTP_상태와_에러_코드로_응답한다(
+            String email, boolean isLegalGuardian, ConsentErrorCode serviceError,
+            int expectedStatus, String expectedCode, String expectedMessage
+    ) throws Exception {
+        var request = new SendGuardianConsentEmailRequest(email, isLegalGuardian);
+        when(dispatchService.send(request)).thenThrow(new BusinessException(serviceError));
+
+        String body = """
+            {"email":"%s","isLegalGuardian":%s}
+            """.formatted(email, isLegalGuardian);
+
+        performAuthenticatedPost(body)
+                .andExpect(status().is(expectedStatus))
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data").value(nullValue()))
+                .andExpect(jsonPath("$.error.code").value(expectedCode))
+                .andExpect(jsonPath("$.error.message").value(expectedMessage))
+                .andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+
+        verify(dispatchService).send(request);
     }
 
     private ResultActions performAuthenticatedPost(String body) throws Exception {
