@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -19,10 +20,12 @@ import io.awspring.cloud.sqs.listener.MessageListenerContainerRegistry;
 import io.awspring.cloud.sqs.listener.QueueNotFoundStrategy;
 import io.awspring.cloud.sqs.listener.SqsContainerOptions;
 import io.awspring.cloud.sqs.listener.SqsMessageListenerContainer;
+import io.awspring.cloud.sqs.listener.acknowledgement.AcknowledgementResultCallback;
 import io.awspring.cloud.sqs.listener.acknowledgement.handler.AcknowledgementMode;
 import io.awspring.cloud.sqs.operations.SqsTemplate;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -164,11 +167,8 @@ class SqsConfigTest {
 						message("failure", "{\"jobType\":\"SCRIPT_GENERATION\",\"scriptId\":2}")))
 				.thenReturn(batch(message("success", "{\"jobType\":\"SCRIPT_GENERATION\",\"scriptId\":1}")))
 				.thenAnswer(call -> emptyPoll());
-		when(client.deleteMessageBatch(any(DeleteMessageBatchRequest.class))).thenAnswer(call -> {
-			DeleteMessageBatchRequest request = call.getArgument(0);
-			return completedFuture(DeleteMessageBatchResponse.builder().successful(request.entries().stream()
-					.map(entry -> DeleteMessageBatchResultEntry.builder().id(entry.id()).build()).toList()).build());
-		});
+		when(client.deleteMessageBatch(any(DeleteMessageBatchRequest.class)))
+				.thenAnswer(call -> deleteSuccess(call.getArgument(0)));
 
 		withWorker(QUEUE_URL + "test").run(context -> {
 			var registry = context.getBean(MessageListenerContainerRegistry.class);
@@ -185,6 +185,43 @@ class SqsConfigTest {
 		ArgumentCaptor<DeleteMessageBatchRequest> deletion = ArgumentCaptor.forClass(DeleteMessageBatchRequest.class);
 		verify(client).deleteMessageBatch(deletion.capture());
 		assertThat(deletion.getValue().entries()).extracting(entry -> entry.receiptHandle()).containsExactly("success");
+	}
+
+	@Test
+	void 삭제에_실패한_메시지가_재전달되면_다시_처리하고_새_수신_핸들로_삭제한다() {
+		AcknowledgementResultCallback<Object> callback = mock();
+		Message original = message("first", "{\"jobType\":\"SCRIPT_GENERATION\",\"scriptId\":1}");
+		var queue = new ConcurrentLinkedQueue<Message>();
+		queue.add(original);
+		when(client.receiveMessage(any(ReceiveMessageRequest.class))).thenAnswer(call -> {
+			Message next = queue.poll();
+			return next == null ? emptyPoll() : batch(next);
+		});
+		when(client.deleteMessageBatch(any(DeleteMessageBatchRequest.class)))
+				.thenReturn(failedFuture(new IllegalStateException("메시지 삭제 실패")))
+				.thenAnswer(call -> deleteSuccess(call.getArgument(0)));
+
+		withWorker(QUEUE_URL + "test").withBean(AcknowledgementResultCallback.class, () -> callback)
+				.run(context -> {
+					await().untilAsserted(() -> verify(callback).onFailure(any(), any()));
+					verify(callback, never()).onSuccess(any());
+					verify(service).generate(1L);
+
+					// SQS가 같은 메시지를 다시 전달할 때는 수신 핸들이 달라진다.
+					queue.add(original.toBuilder().receiptHandle("second").build());
+					await().untilAsserted(() -> verify(callback).onSuccess(any()));
+				});
+
+		verify(service, times(2)).generate(1L);
+		ArgumentCaptor<DeleteMessageBatchRequest> deletion = ArgumentCaptor.forClass(DeleteMessageBatchRequest.class);
+		verify(client, times(2)).deleteMessageBatch(deletion.capture());
+		assertThat(deletion.getAllValues()).flatExtracting(DeleteMessageBatchRequest::entries)
+				.extracting(entry -> entry.receiptHandle()).containsExactly("first", "second");
+	}
+
+	private CompletableFuture<DeleteMessageBatchResponse> deleteSuccess(DeleteMessageBatchRequest request) {
+		return completedFuture(DeleteMessageBatchResponse.builder().successful(request.entries().stream()
+				.map(entry -> DeleteMessageBatchResultEntry.builder().id(entry.id()).build()).toList()).build());
 	}
 
 	private ApplicationContextRunner withSqs() {
