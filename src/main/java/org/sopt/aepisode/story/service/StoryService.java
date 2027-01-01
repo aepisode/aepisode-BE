@@ -1,11 +1,5 @@
 package org.sopt.aepisode.story.service;
 
-import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
-import java.util.List;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.global.storage.FileUrlProvider;
 import org.sopt.aepisode.story.domain.Story;
@@ -18,6 +12,14 @@ import org.sopt.aepisode.story.repository.StoryRepository;
 import org.sopt.aepisode.viewing.service.ViewingService;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -89,6 +91,6 @@ public class StoryService {
     }
 
     private String toCoverImageUrl(String coverKey) {
-        return coverKey == null ? null : fileUrlProvider.getUrl(coverKey);
+        return StringUtils.hasText(coverKey) ? fileUrlProvider.getUrl(coverKey) : null;
     }
 }

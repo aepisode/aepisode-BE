@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -109,6 +111,18 @@ class MyStoriesServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getErrorCode()).isEqualTo(CommonErrorCode.INVALID_INPUT));
         verifyNoInteractions(storyRepository, viewingService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " "})
+    void 표지_키가_비어_있으면_주소를_만들지_않고_null로_반환한다(String coverKey) {
+        when(storyRepository.findCompletedStories(GUARDIAN_ID, Limit.of(21)))
+                .thenReturn(List.of(new CompletedStory(1L, "제목", "주제", coverKey, COMPLETED_AT)));
+
+        GetMyStoriesResponse response = storyService.getMyStories(GUARDIAN_ID, null, 20);
+
+        assertThat(response.stories()).extracting(StoryItem::coverImageUrl).containsOnlyNulls();
+        verifyNoInteractions(fileUrlProvider);
     }
 
     private CompletedStory story(Long storyId) {
