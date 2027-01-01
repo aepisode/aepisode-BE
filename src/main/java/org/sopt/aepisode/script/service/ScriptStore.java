@@ -19,6 +19,7 @@ import org.sopt.aepisode.script.exception.ScriptErrorCode;
 import org.sopt.aepisode.script.repository.ScriptDailyUsageRepository;
 import org.sopt.aepisode.script.repository.ScriptRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 // 대본 상태를 바꾸는 짧은 트랜잭션만 모은다.
@@ -46,6 +47,16 @@ public class ScriptStore {
 				.filter(found -> !found.isExpired())
 				.orElseThrow(() -> new BusinessException(ScriptErrorCode.SCRIPT_NOT_FOUND));
 		return failIfStuck(script);
+	}
+
+	// 다른 대본이 완성되면서 이 대본이 지워지지 않도록, 동화 접수가 끝날 때까지 잠근다.
+	// 이미 지워졌다면 없는 대본으로 답하므로 내용이 빠진 채 접수되지 않는다.
+	@Transactional(propagation = Propagation.MANDATORY)
+	public ScriptForStory lockForStory(Long guardianId, Long scriptId) {
+		return scriptRepository.findForUpdateByIdAndGuardianId(scriptId, guardianId)
+				.filter(script -> !script.isExpired())
+				.map(ScriptForStory::from)
+				.orElseThrow(() -> new BusinessException(ScriptErrorCode.SCRIPT_NOT_FOUND));
 	}
 
 	@Transactional
