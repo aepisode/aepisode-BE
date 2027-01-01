@@ -1,5 +1,6 @@
 package org.sopt.aepisode.script.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -9,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.time.YearMonth;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,6 +85,31 @@ class ScriptGenerationServiceTest {
 		service.generate(SCRIPT_ID);
 
 		verify(scriptWriter, times(2)).write(any());
+		verify(scriptStore).fail(SCRIPT_ID, ScriptFailReason.AI_ERROR);
+	}
+
+	@Test
+	void 기다리라는_오류면_그만큼_기다린_뒤_다시_시도한다() {
+		when(scriptWriter.write(any()))
+				.thenThrow(new ScriptAiException("요청이 많음", true, Duration.ofMillis(200))).thenReturn("초안");
+
+		long startedAt = System.nanoTime();
+		service.generate(SCRIPT_ID);
+
+		assertThat(Duration.ofNanos(System.nanoTime() - startedAt)).isGreaterThanOrEqualTo(Duration.ofMillis(200));
+		verify(scriptStore).complete(SCRIPT_ID, CONTENT);
+	}
+
+	@Test
+	void 기다리는_동안_서버가_꺼지면_다시_부르지_않고_실패로_끝낸다() {
+		when(scriptWriter.write(any())).thenThrow(new ScriptAiException("요청이 많음", true, Duration.ofSeconds(20)));
+
+		Thread.currentThread().interrupt();
+		service.generate(SCRIPT_ID);
+
+		// 중단 표시가 남으면 실패를 저장할 DB 연결을 얻지 못한다.
+		assertThat(Thread.interrupted()).isFalse();
+		verify(scriptWriter, times(1)).write(any());
 		verify(scriptStore).fail(SCRIPT_ID, ScriptFailReason.AI_ERROR);
 	}
 

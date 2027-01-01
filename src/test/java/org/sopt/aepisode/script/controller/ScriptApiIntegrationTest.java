@@ -500,6 +500,21 @@ class ScriptApiIntegrationTest {
 	}
 
 	@Test
+	void 보관_기간이_지난_대본은_404로_답한다() throws Exception {
+		Long scriptId = saveReadyScript();
+		// DB가 만료일을 완성일에서 7일 뒤로 강제하므로 세 시각을 함께 옮긴다.
+		String moveBack = """
+				UPDATE script SET created_at = created_at - ?::interval, completed_at = completed_at - ?::interval,
+					expires_at = expires_at - ?::interval WHERE id = ?
+				""";
+		jdbcTemplate.update(moveBack, "167 hours", "167 hours", "167 hours", scriptId);
+		getScript(guardianId, scriptId).andExpect(status().isOk());
+
+		jdbcTemplate.update(moveBack, "1 hour", "1 hour", "1 hour", scriptId);
+		expectError(getScript(guardianId, scriptId), 404, "SCRIPT_404_001");
+	}
+
+	@Test
 	void 로그인하지_않으면_401로_거부한다() throws Exception {
 		mockMvc.perform(get(PATH + "/1")).andExpect(status().isUnauthorized());
 		mockMvc.perform(post(PATH).header("Idempotency-Key", UUID.randomUUID())

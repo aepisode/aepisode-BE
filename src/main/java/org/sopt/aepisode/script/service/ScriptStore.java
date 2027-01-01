@@ -41,7 +41,9 @@ public class ScriptStore {
 
 	@Transactional
 	public Script get(Long guardianId, Long scriptId) {
+		// 보관 기간이 지난 대본은 아직 지워지지 않았어도 없는 대본으로 답한다.
 		Script script = scriptRepository.findByIdAndGuardianId(scriptId, guardianId)
+				.filter(found -> !found.isExpired())
 				.orElseThrow(() -> new BusinessException(ScriptErrorCode.SCRIPT_NOT_FOUND));
 		return failIfStuck(script);
 	}
@@ -54,7 +56,7 @@ public class ScriptStore {
 		if (generating) {
 			throw new BusinessException(ScriptErrorCode.ALREADY_GENERATING);
 		}
-		checkDailyLimit(guardianId);
+		checkDailyLimit(guardianId, LocalDate.now(KOREA));
 	}
 
 	@Transactional
@@ -62,12 +64,13 @@ public class ScriptStore {
 		Script script = scriptRepository.saveAndFlush(new Script(guardianId, requestKey, worry));
 		// 고민을 확인하는 사이 다른 대본이 완성돼 횟수를 다 썼을 수 있다.
 		// 저장에 성공했다면 만드는 중인 다른 대본이 없으므로, 이 뒤로는 횟수가 늘지 않는다.
-		checkDailyLimit(guardianId);
+		// 저장 직후 자정이 지나도 차감할 날과 같은 날을 확인하도록 접수한 날을 쓴다.
+		checkDailyLimit(guardianId, koreanDate(script.getCreatedAt()));
 		return script;
 	}
 
-	private void checkDailyLimit(Long guardianId) {
-		int usedCount = scriptDailyUsageRepository.findByGuardianIdAndUsageDate(guardianId, LocalDate.now(KOREA))
+	private void checkDailyLimit(Long guardianId, LocalDate usageDate) {
+		int usedCount = scriptDailyUsageRepository.findByGuardianIdAndUsageDate(guardianId, usageDate)
 				.map(ScriptDailyUsage::getGenerationCount)
 				.orElse(0);
 		if (usedCount >= properties.dailyLimit()) {

@@ -2,6 +2,7 @@ package org.sopt.aepisode.script.infrastructure.openai;
 
 import com.openai.errors.OpenAIIoException;
 import com.openai.errors.OpenAIServiceException;
+import java.time.Duration;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.global.ai.client.AiClient;
@@ -27,6 +28,10 @@ class OpenAiTextClient {
 	private static final int TOO_MANY_REQUESTS = 429;
 	private static final int SERVER_ERROR = 500;
 
+	private static final Duration DEFAULT_RETRY_DELAY = Duration.ofSeconds(3);
+	// 기다리는 동안 다른 대본도 만들지 못하므로 오래 기다리지 않는다.
+	private static final Duration MAX_RETRY_DELAY = Duration.ofSeconds(20);
+
 	private final AiClient aiClient;
 	private final ChatModel chatModel;
 	private final JsonMapper jsonMapper;
@@ -47,7 +52,7 @@ class OpenAiTextClient {
 			int status = exception.statusCode();
 			boolean retryable = status == REQUEST_TIMEOUT || status == TOO_MANY_REQUESTS || status >= SERVER_ERROR;
 			// 공급자 예외에는 요청 내용이 섞일 수 있어 원인으로 넘기지 않고 상태 코드만 남긴다.
-			throw new ScriptAiException("OpenAI 오류 응답: " + status, retryable);
+			throw new ScriptAiException("OpenAI 오류 응답: " + status, retryable, retryDelay(exception));
 		} catch (OpenAIIoException exception) {
 			throw new ScriptAiException("OpenAI 연결 실패 또는 시간 초과", true);
 		} catch (RuntimeException exception) {
@@ -68,6 +73,15 @@ class OpenAiTextClient {
 		} catch (JacksonException exception) {
 			throw new ScriptAiException("AI 응답 JSON을 읽을 수 없음", true);
 		}
+	}
+
+	// 요청이 몰렸거나 서버가 불안정할 때 바로 다시 부르면 또 실패하기 쉬워서, OpenAI가 알려 준 시간만큼 기다린다.
+	private Duration retryDelay(OpenAIServiceException exception) {
+		return exception.headers().values("Retry-After").stream().findFirst()
+				.filter(seconds -> seconds.matches("\\d{1,9}"))
+				.map(seconds -> Duration.ofSeconds(Long.parseLong(seconds)))
+				.map(delay -> delay.compareTo(MAX_RETRY_DELAY) > 0 ? MAX_RETRY_DELAY : delay)
+				.orElse(DEFAULT_RETRY_DELAY);
 	}
 
 	private String textOf(ChatResponse response) {
