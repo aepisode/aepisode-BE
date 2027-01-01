@@ -22,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
-public class TermsConsentService {
+public class TermsConsentService implements RequiredTermsConsentReader {
 
 	private final ConsentEventRepository consentEventRepository;
 	private final GuardianService guardianService;
@@ -43,6 +43,16 @@ public class TermsConsentService {
 		}
 		agreedByTerms.forEach((terms, agreed) -> saveIfChanged(guardianId, terms, agreed));
 		return SaveConsentsResponse.saved();
+	}
+
+	// 가입할 때 최신 버전인지는 저장하면서 확인했다. 여기서는 지금 동의한 상태인지만 본다.
+	@Override
+	@Transactional(readOnly = true)
+	public boolean hasCompletedRequiredTerms(Long guardianId) {
+		return Terms.requiredTerms().stream().allMatch(terms -> consentEventRepository
+				.findFirstByGuardianIdAndPurposeOrderByCreatedAtDescIdDesc(guardianId, terms.getPurpose())
+				.map(ConsentEvent::isAgreed)
+				.orElse(false));
 	}
 
 	private Map<Terms, Boolean> toAgreedByTerms(List<Agreement> agreements) {
