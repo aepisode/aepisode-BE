@@ -7,6 +7,7 @@ import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.sopt.aepisode.consent.service.GuardianConsentService;
+import org.sopt.aepisode.script.service.ScriptService;
 import org.sopt.aepisode.story.service.StoryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -42,8 +43,11 @@ class OpenApiDocsConfigTest {
     @MockitoBean
     private NonceService nonceService;
 
-    @MockitoBean
-    private StoryService storyService;
+	@MockitoBean
+	private ScriptService scriptService;
+
+	@MockitoBean
+	private StoryService storyService;
 
     @MockitoBean
     private AuthenticatedUserService authenticatedUserService;
