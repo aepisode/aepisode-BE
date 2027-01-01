@@ -38,4 +38,12 @@ public class Child extends BaseTimeEntity {
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 100)
 	private Gender gender;
+
+	public Child(Long guardianId, String nickname, int birthYear, int birthMonth, Gender gender) {
+		this.guardianId = guardianId;
+		this.nickname = nickname;
+		this.birthYear = birthYear;
+		this.birthMonth = birthMonth;
+		this.gender = gender;
+	}
 }
