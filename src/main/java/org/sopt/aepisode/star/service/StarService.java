@@ -8,6 +8,7 @@ import org.sopt.aepisode.auth.exception.AuthErrorCode;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.sopt.aepisode.guardian.service.GuardianService;
 import org.sopt.aepisode.star.domain.StarEntry;
+import org.sopt.aepisode.star.dto.GetStarsResponse;
 import org.sopt.aepisode.star.exception.StarErrorCode;
 import org.sopt.aepisode.star.repository.StarEntryRepository;
 import org.springframework.stereotype.Service;
@@ -22,6 +23,14 @@ public class StarService {
 	private final StarEntryRepository starEntryRepository;
 	private final GuardianService guardianService;
 	private final Clock clock;
+
+	@Transactional
+	public GetStarsResponse getStars(Long guardianId) {
+		LocalDate today = refill(guardianId);
+		return new GetStarsResponse(
+				starEntryRepository.sumDeltaByGuardianId(guardianId),
+				today.plusDays(1).atStartOfDay(clock.getZone()).toOffsetDateTime());
+	}
 
 	@Transactional
 	public void checkHasStar(Long guardianId) {
