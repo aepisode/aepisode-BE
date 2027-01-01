@@ -12,6 +12,7 @@ import org.sopt.aepisode.consent.dto.response.GetGuardianConsentResponse.SendSta
 import org.sopt.aepisode.consent.repository.GuardianNoticeRepository;
 import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -24,7 +25,8 @@ public class GuardianConsentService {
     private final GuardianService guardianService;
     private final GuardianNoticeRepository noticeRepository;
 
-    @Transactional(readOnly = true)
+    // 조회 도중 발송 결과가 기록되면 상태와 시각이 어긋날 수 있어, 모든 조회가 같은 시점의 데이터를 보게 한다.
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public GetGuardianConsentResponse getGuardianConsent() {
         Long guardianId = authenticatedUserService.getCurrentUserId();
         return noticeRepository.findFirstByGuardianIdOrderByIdDesc(guardianId)
