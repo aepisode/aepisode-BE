@@ -154,6 +154,42 @@ class GuardianNoticeRepositoryTest {
         assertThat(notice.getSentAt()).isEqualTo(sentAt);
     }
 
+    @Test
+    void 회신이_여러_개면_가장_최근에_회신한_이력을_조회한다() {
+        Long guardianId = insertGuardian();
+        Long expectedId = insertRepliedNotice(guardianId, CHECKED_AT.plusHours(2));
+
+        // 나중에 보낸 메일에 먼저 회신하고, 그 뒤에 다시 보낸 경우를 만든다.
+        insertRepliedNotice(guardianId, CHECKED_AT.plusHours(1));
+        repository.save(GuardianNotice.sent(guardianId, EMAIL, CHECKED_AT, CHECKED_AT.plusHours(3)));
+        flushAndClear();
+
+        GuardianNotice replied = repository
+                .findFirstByGuardianIdAndRepliedAtIsNotNullOrderByRepliedAtDescIdDesc(guardianId)
+                .orElseThrow();
+        assertThat(replied.getId()).isEqualTo(expectedId);
+        assertThat(replied.getRepliedAt().toInstant()).isEqualTo(CHECKED_AT.plusHours(2).toInstant());
+    }
+
+    @Test
+    void 내_메일에_회신이_없으면_다른_보호자의_회신이_있어도_조회되지_않는다() {
+        Long guardianId = insertGuardian();
+        repository.save(GuardianNotice.sent(guardianId, EMAIL, CHECKED_AT, CHECKED_AT.plusSeconds(2)));
+        insertRepliedNotice(insertGuardian(), CHECKED_AT.plusHours(1));
+        flushAndClear();
+
+        assertThat(repository.findFirstByGuardianIdAndRepliedAtIsNotNullOrderByRepliedAtDescIdDesc(guardianId))
+                .isEmpty();
+    }
+
+    // 회신 시각을 기록하는 기능이 아직 없어 DB에 직접 넣는다.
+    private Long insertRepliedNotice(Long guardianId, OffsetDateTime repliedAt) {
+        Long noticeId = repository.saveAndFlush(
+                GuardianNotice.sent(guardianId, EMAIL, CHECKED_AT, CHECKED_AT.plusSeconds(2))).getId();
+        jdbc.update("UPDATE guardian_notice SET replied_at = ? WHERE id = ?", repliedAt, noticeId);
+        return noticeId;
+    }
+
     private Long insertGuardian() {
         return jdbc.queryForObject("""
                 INSERT INTO guardian (provider, subject, status, created_at, updated_at)

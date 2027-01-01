@@ -86,6 +86,22 @@ class GuardianServiceTest {
 		verifyNoInteractions(guardianRepository);
 	}
 
+	@Test
+	void 계정_이메일이_있으면_이메일을_반환한다() {
+		when(guardianRepository.findById(GUARDIAN_ID))
+				.thenReturn(Optional.of(createGuardian(Guardian.ACTIVE_STATUS, EMAIL)));
+
+		assertThat(guardianService.findLoginEmail(GUARDIAN_ID)).contains(EMAIL);
+	}
+
+	@Test
+	void 계정_이메일이_없으면_빈_값을_반환한다() {
+		when(guardianRepository.findById(GUARDIAN_ID))
+				.thenReturn(Optional.of(createGuardian(Guardian.ACTIVE_STATUS, null)));
+
+		assertThat(guardianService.findLoginEmail(GUARDIAN_ID)).isEmpty();
+	}
+
 	private Guardian createGuardian(String status, String email) {
 		Guardian guardian = BeanUtils.instantiateClass(Guardian.class);
 		ReflectionTestUtils.setField(guardian, "id", GUARDIAN_ID);
