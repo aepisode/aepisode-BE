@@ -49,3 +49,12 @@ management:
     web:
       exposure:
         include: health
+
+consent:
+  resend:
+    enabled: ${RESEND_ENABLED:false}
+    api-key: ${RESEND_API_KEY:}
+    from: ${RESEND_FROM:}
+    namespace: ${RESEND_NAMESPACE:}
+    subject: ${GUARDIAN_CONSENT_EMAIL_SUBJECT:}
+    text: ${GUARDIAN_CONSENT_EMAIL_TEXT:}

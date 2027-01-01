@@ -14,6 +14,10 @@ public interface GuardianRepository extends JpaRepository<Guardian, Long> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	Optional<Guardian> findForUpdateByProviderAndSubject(String provider, String subject);
 
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select g from Guardian g where g.id = :guardianId")
+	Optional<Guardian> findForUpdateById(@Param("guardianId") Long guardianId);
+
 	@Modifying
 	@Query(value = """
 			INSERT INTO guardian (provider, subject, login_email, status, created_at, updated_at)

@@ -6,6 +6,7 @@ import org.sopt.aepisode.guardian.domain.Guardian;
 import org.sopt.aepisode.guardian.dto.GuardianLoginResult;
 import org.sopt.aepisode.guardian.repository.GuardianRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -35,5 +36,12 @@ public class GuardianService {
 		guardian.updateLoginEmail(email);
 
 		return Optional.of(new GuardianLoginResult(guardian.getId(), isNewUser));
+	}
+
+	@Transactional(propagation = Propagation.MANDATORY)
+	public boolean lockActiveGuardian(Long guardianId) {
+		return guardianRepository.findForUpdateById(guardianId)
+				.filter(Guardian::isActive)
+				.isPresent();
 	}
 }
