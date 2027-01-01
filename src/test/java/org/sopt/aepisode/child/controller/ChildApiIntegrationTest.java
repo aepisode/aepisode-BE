@@ -1,20 +1,5 @@
 package org.sopt.aepisode.child.controller;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.nullValue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
-import java.util.ArrayList;
-import java.util.List;
-import java.util.UUID;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +14,18 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.*;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 // 동시 요청이 따로 커밋하므로 테스트 트랜잭션을 쓰지 않고 직접 지운다.
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -37,8 +34,8 @@ class ChildApiIntegrationTest {
 
     private static final String PATH = "/api/v1/children";
     private static final String BODY = """
-			{"name":"하준","birthYear":2021,"birthMonth":5,"gender":"MALE"}
-			""";
+            {"name":"하준","birthYear":2021,"birthMonth":5,"gender":"MALE"}
+            """;
 
     @Autowired
     private MockMvc mockMvc;
@@ -69,8 +66,8 @@ class ChildApiIntegrationTest {
         completeGuardianConsent(guardianId);
 
         create(guardianId, """
-				{"name":" 하준 ","birthYear":2021,"birthMonth":5,"gender":"MALE"}
-				""")
+                {"name":" 하준 ","birthYear":2021,"birthMonth":5,"gender":"MALE"}
+                """)
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.childId").isNumber())
@@ -90,8 +87,8 @@ class ChildApiIntegrationTest {
         Long otherGuardianId = saveGuardian("ACTIVE");
 
         create(guardianId, """
-				{"guardianId":%d,"name":"하준","birthYear":2021,"birthMonth":5,"gender":"MALE"}
-				""".formatted(otherGuardianId)).andExpect(status().isCreated());
+                {"guardianId":%d,"name":"하준","birthYear":2021,"birthMonth":5,"gender":"MALE"}
+                """.formatted(otherGuardianId)).andExpect(status().isCreated());
 
         assertThat(savedChildren(guardianId)).hasSize(1);
         assertThat(savedChildren(otherGuardianId)).isEmpty();
@@ -103,8 +100,8 @@ class ChildApiIntegrationTest {
         create(guardianId, BODY).andExpect(status().isCreated());
 
         expectRejected("""
-				{"name":"서연","birthYear":2020,"birthMonth":3,"gender":"FEMALE"}
-				""", 409, "CHILD_409_001", "아이는 1명만 등록할 수 있습니다.");
+                {"name":"서연","birthYear":2020,"birthMonth":3,"gender":"FEMALE"}
+                """, 409, "CHILD_409_001", "아이는 1명만 등록할 수 있습니다.");
 
         assertThat(savedChildren(guardianId)).containsExactly("하준 2021 5 MALE");
     }
@@ -174,6 +171,9 @@ class ChildApiIntegrationTest {
             "{\"name\":\"하준\",\"birthYear\":2024,\"birthMonth\":5,\"gender\":\"MALE\"}",
             "{\"name\":\"하준\",\"birthYear\":2021,\"birthMonth\":13,\"gender\":\"MALE\"}",
             "{\"name\":\"하준\",\"birthYear\":\"이천\",\"birthMonth\":5,\"gender\":\"MALE\"}",
+            "{\"name\":\"하준\",\"birthYear\":2021.5,\"birthMonth\":5,\"gender\":\"MALE\"}",
+            "{\"name\":\"하준\",\"birthYear\":2021,\"birthMonth\":12.9,\"gender\":\"MALE\"}",
+            "{\"name\":\"하준\",\"birthYear\":2021,\"birthMonth\":5,\"gender\":0}",
             "{\"name\":\"하준\",\"birthYear\":2021,\"birthMonth\":5}",
             "{\"name\":\"하준\",\"birthYear\":2021,\"birthMonth\":5,\"gender\":\"BOY\"}"
     })
@@ -230,33 +230,33 @@ class ChildApiIntegrationTest {
     private void agreeRequiredTerms(Long id) {
         for (String purpose : List.of("SERVICE", "GUARDIAN_PRIVACY", "CHILD_PRIVACY", "EXTERNAL_AI")) {
             jdbcTemplate.update("""
-					INSERT INTO consent_event (guardian_id, purpose, policy_version, decision, created_at)
-					VALUES (?, ?, '1.0', 'AGREED', now())
-					""", id, purpose);
+                    INSERT INTO consent_event (guardian_id, purpose, policy_version, decision, created_at)
+                    VALUES (?, ?, '1.0', 'AGREED', now())
+                    """, id, purpose);
         }
     }
 
     private void saveNotice(Long id, String noticeStatus) {
         jdbcTemplate.update("""
-				INSERT INTO guardian_notice (guardian_id, channel, recipient_email, status,
-				                             legal_guardian_checked_at, sent_at, created_at, updated_at)
-				VALUES (?, 'EMAIL', 'parent@example.com', ?, now(),
-				        CASE WHEN ? = 'SENT' THEN now() END, now(), now())
-				""", id, noticeStatus, noticeStatus);
+                INSERT INTO guardian_notice (guardian_id, channel, recipient_email, status,
+                                             legal_guardian_checked_at, sent_at, created_at, updated_at)
+                VALUES (?, 'EMAIL', 'parent@example.com', ?, now(),
+                        CASE WHEN ? = 'SENT' THEN now() END, now(), now())
+                """, id, noticeStatus, noticeStatus);
     }
 
     private List<String> savedChildren(Long id) {
         return jdbcTemplate.queryForList("""
-				SELECT nickname || ' ' || birth_year || ' ' || birth_month || ' ' || gender FROM child
-				WHERE guardian_id = ?
-				""", String.class, id);
+                SELECT nickname || ' ' || birth_year || ' ' || birth_month || ' ' || gender FROM child
+                WHERE guardian_id = ?
+                """, String.class, id);
     }
 
     private Long saveGuardian(String guardianStatus) {
         Long id = jdbcTemplate.queryForObject("""
-				INSERT INTO guardian (provider, subject, status, created_at, updated_at)
-				VALUES ('google', ?, ?, now(), now()) RETURNING id
-				""", Long.class, UUID.randomUUID().toString(), guardianStatus);
+                INSERT INTO guardian (provider, subject, status, created_at, updated_at)
+                VALUES ('google', ?, ?, now(), now()) RETURNING id
+                """, Long.class, UUID.randomUUID().toString(), guardianStatus);
         guardianIds.add(id);
         return id;
     }

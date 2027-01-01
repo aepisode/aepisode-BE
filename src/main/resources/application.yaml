@@ -13,6 +13,13 @@ spring:
       data-source-properties:
         # DB 오류 메시지에 저장하려던 값(고민, 대본)이 붙어 로그에 남는 것을 막는다.
         logServerErrorDetail: false
+  jackson:
+    # 잘못된 값이 다른 값으로 바뀌어 저장되지 않게 한다. 기본값이면 12.9는 12로, Enum에 보낸 숫자는 그 순서의 값으로 바뀐다.
+    deserialization:
+      accept-float-as-int: false
+    datatype:
+      enum:
+        fail-on-numbers-for-enums: true
   jpa:
     open-in-view: false
     hibernate:
