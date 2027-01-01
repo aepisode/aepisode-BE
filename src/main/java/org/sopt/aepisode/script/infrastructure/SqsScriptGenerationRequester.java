@@ -13,6 +13,6 @@ public class SqsScriptGenerationRequester implements ScriptGenerationRequester {
 	@Override
 	public void request(Long scriptId) {
 		// ScriptService가 발행 실패를 처리할 수 있도록 전송 결과를 기다린다.
-		sqsTemplate.send(queueName, new ScriptGenerationMessage(scriptId));
+		sqsTemplate.send(queueName, ScriptGenerationMessage.of(scriptId));
 	}
 }

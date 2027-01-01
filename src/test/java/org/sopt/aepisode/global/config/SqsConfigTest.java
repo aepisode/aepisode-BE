@@ -98,10 +98,12 @@ class SqsConfigTest {
 	void 리스너는_정상_처리한_메시지만_삭제한다() {
 		doThrow(new IllegalStateException()).when(service).generate(2L);
 		ReceiveMessageResponse batch = ReceiveMessageResponse.builder().messages(
-				message("success", "{\"scriptId\":1}"),
-				message("failure", "{\"scriptId\":2}"),
-				message("invalid", "{\"scriptId\":null}"),
-				message("missing", "{}"),
+				message("success", "{\"jobType\":\"SCRIPT_GENERATION\",\"scriptId\":1}"),
+				message("failure", "{\"jobType\":\"SCRIPT_GENERATION\",\"scriptId\":2}"),
+				message("invalid", "{\"jobType\":\"SCRIPT_GENERATION\",\"scriptId\":null}"),
+				message("missing", "{\"jobType\":\"SCRIPT_GENERATION\"}"),
+				message("missing-type", "{\"scriptId\":3}"),
+				message("wrong-type", "{\"jobType\":\"STORY_PRODUCTION\",\"scriptId\":4}"),
 				message("malformed", "{")).build();
 		// 첫 수신 이후에는 빈 큐의 긴 폴링을 모사한다.
 		when(client.receiveMessage(any(ReceiveMessageRequest.class))).thenReturn(completedFuture(batch))
