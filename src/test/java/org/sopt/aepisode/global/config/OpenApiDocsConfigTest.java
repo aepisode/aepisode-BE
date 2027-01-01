@@ -1,14 +1,13 @@
 package org.sopt.aepisode.global.config;
 
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
 import org.junit.jupiter.api.Test;
 import org.sopt.aepisode.auth.config.SecurityConfig;
 import org.sopt.aepisode.auth.service.AuthSessionService;
+import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.sopt.aepisode.consent.service.GuardianConsentService;
+import org.sopt.aepisode.story.service.StoryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -17,32 +16,41 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 @WebMvcTest
 @Import(SecurityConfig.class)
 @ActiveProfiles("dev")
 class OpenApiDocsConfigTest {
 
-	@Autowired
-	MockMvc mockMvc;
+    @Autowired
+    MockMvc mockMvc;
 
-	@MockitoBean
-	private JwtDecoder jwtDecoder;
+    @MockitoBean
+    private JwtDecoder jwtDecoder;
 
-	@MockitoBean
-	private AuthSessionService authSessionService;
+    @MockitoBean
+    private AuthSessionService authSessionService;
 
-	@MockitoBean
-	private GuardianConsentService guardianConsentService;
+    @MockitoBean
+    private GuardianConsentService guardianConsentService;
 
-	@MockitoBean
-	private TokenReissueService tokenReissueService;
+    @MockitoBean
+    private TokenReissueService tokenReissueService;
 
-	@MockitoBean
-	private NonceService nonceService;
+    @MockitoBean
+    private NonceService nonceService;
 
-	@Test
-	void 개발_환경에서는_명세_파일을_볼_수_있다() throws Exception {
-		mockMvc.perform(get("/openapi/openapi.yaml")).andExpect(status().isOk());
-		mockMvc.perform(get("/openapi/paths/star.yaml")).andExpect(status().isOk());
-	}
+    @MockitoBean
+    private StoryService storyService;
+
+    @MockitoBean
+    private AuthenticatedUserService authenticatedUserService;
+
+    @Test
+    void 개발_환경에서는_명세_파일을_볼_수_있다() throws Exception {
+        mockMvc.perform(get("/openapi/openapi.yaml")).andExpect(status().isOk());
+        mockMvc.perform(get("/openapi/paths/star.yaml")).andExpect(status().isOk());
+    }
 }
