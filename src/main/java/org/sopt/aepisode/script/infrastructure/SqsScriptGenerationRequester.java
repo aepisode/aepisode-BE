@@ -1,14 +1,24 @@
 package org.sopt.aepisode.script.infrastructure;
 
 import io.awspring.cloud.sqs.operations.SqsTemplate;
-import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.script.service.ScriptGenerationRequester;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+import org.springframework.util.Assert;
 
-@RequiredArgsConstructor
+@Component
+@Profile({"dev", "prod"})
 public class SqsScriptGenerationRequester implements ScriptGenerationRequester {
 
 	private final SqsTemplate sqsTemplate;
 	private final String queueName;
+
+	public SqsScriptGenerationRequester(SqsTemplate sqsTemplate, @Value("${script.generation-queue}") String queueName) {
+		Assert.hasText(queueName, "대본 생성 큐를 설정해 주세요.");
+		this.sqsTemplate = sqsTemplate;
+		this.queueName = queueName;
+	}
 
 	@Override
 	public void request(Long scriptId) {

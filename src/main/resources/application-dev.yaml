@@ -1,6 +1,13 @@
 # 개발 서버용: 값은 환경 변수로 주입한다 (서버의 deploy/env/dev.env)
 spring:
+  cloud:
+    aws:
+      sqs:
+        enabled: true
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+
+script:
+  generation-queue: ${DEV_SCRIPT_GENERATION_QUEUE}

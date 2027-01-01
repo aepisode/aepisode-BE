@@ -66,6 +66,8 @@ auth:
     refresh-token-encryption-key: ${APPLE_REFRESH_TOKEN_ENCRYPTION_KEY:}
 
 script:
+  # API 서버 한 대에서 동시에 처리할 대본 생성 작업 수
+  generation-concurrency: 2
   # 하루에 만들 수 있는 대본 수. 기획 테스트 뒤에 정한다 (C-1)
   daily-limit: ${SCRIPT_DAILY_LIMIT:5}
   worry-checks-per-minute: 5

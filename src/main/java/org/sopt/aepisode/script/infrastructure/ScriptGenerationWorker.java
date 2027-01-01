@@ -5,14 +5,22 @@ import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.script.service.ScriptGenerationService;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
 
+@Component
+@Profile({"dev", "prod"})
 @RequiredArgsConstructor
 public class ScriptGenerationWorker {
 
 	private final ScriptGenerationService scriptGenerationService;
 	private final Validator validator;
 
-	@SqsListener("${script.generation-queue}")
+	@SqsListener(
+			value = "${script.generation-queue}",
+			maxConcurrentMessages = "${script.generation-concurrency}",
+			maxMessagesPerPoll = "${script.generation-concurrency}"
+	)
 	public void handle(ScriptGenerationMessage message) {
 		var violations = validator.validate(message);
 		if (!violations.isEmpty()) {
