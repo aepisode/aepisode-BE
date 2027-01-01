@@ -54,11 +54,12 @@ public class SecurityConfig {
 		JwtAuthenticationConverter jwtAuthenticationConverter = new JwtAuthenticationConverter();
 		// 역할·권한 정책이 확정되기 전까지 토큰의 scope를 애플리케이션 권한으로 사용하지 않는다.
 		jwtAuthenticationConverter.setJwtGrantedAuthoritiesConverter(jwt -> List.of());
-		OrRequestMatcher publicAuthRequests = new OrRequestMatcher(
+		OrRequestMatcher publicApiRequests = new OrRequestMatcher(
 				PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/auth/token/refresh"),
 				PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/auth/social/nonce"),
 				PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/auth/social/login"),
-				PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/auth/logout")
+				PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/auth/logout"),
+				PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/api/v1/terms")
 		);
 		BearerTokenAuthenticationConverter bearerTokenAuthenticationConverter = new BearerTokenAuthenticationConverter();
 
@@ -78,7 +79,7 @@ public class SecurityConfig {
 				.oauth2ResourceServer(resourceServer -> resourceServer
 						.authenticationEntryPoint(securityExceptionHandler)
 						.accessDeniedHandler(securityExceptionHandler)
-						.authenticationConverter(request -> publicAuthRequests.matches(request)
+						.authenticationConverter(request -> publicApiRequests.matches(request)
 								? null : bearerTokenAuthenticationConverter.convert(request))
 						.jwt(jwt -> jwt
 								.decoder(jwtDecoder)
@@ -92,7 +93,7 @@ public class SecurityConfig {
 						.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
 						.requestMatchers(HttpMethod.GET, PUBLIC_READ_PATHS).permitAll()
 						.requestMatchers(HttpMethod.HEAD, PUBLIC_READ_PATHS).permitAll()
-						.requestMatchers(publicAuthRequests).permitAll()
+						.requestMatchers(publicApiRequests).permitAll()
 						.anyRequest().authenticated()
 				);
 

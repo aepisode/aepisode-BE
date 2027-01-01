@@ -11,6 +11,7 @@ import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
+import org.sopt.aepisode.consent.service.TermsConsentService;
 import org.sopt.aepisode.script.service.ScriptService;
 import org.sopt.aepisode.story.service.StoryService;
 import org.springdoc.core.configuration.SpringDocConfiguration;
@@ -53,6 +54,9 @@ class SecurityConfigProdTest {
 
 	@MockitoBean
 	private NonceService nonceService;
+
+	@MockitoBean
+	private TermsConsentService termsConsentService;
 
 	@MockitoBean
 	private ScriptService scriptService;
