@@ -119,8 +119,38 @@ Git Flow를 사용합니다. 작업 브랜치는 `develop`에서 생성하고, P
 ## ⚙️ 초기 설정 안내
 
 - 로컬 실행 시 Docker가 켜져 있어야 합니다. `compose.yaml`의 PostgreSQL이 자동으로 실행·연결됩니다.
-- 로컬 실행 및 테스트 전 JWT 서명에 사용할 `JWT_SECRET` 환경 변수를 설정합니다. `openssl rand -base64 32` 명령어로 생성할 수 있습니다.
+- 로컬 실행 전 JWT 서명에 사용할 `JWT_SECRET` 환경 변수를 설정합니다. `openssl rand -base64 32` 명령어로 생성할 수 있습니다. 테스트는 테스트 전용 JWT 설정을 사용합니다.
 - Google 로그인에 사용할 웹 애플리케이션 유형의 클라이언트 ID를 `GOOGLE_CLIENT_IDS` 환경 변수로 설정합니다. 여러 개면 쉼표로 구분합니다.
 - 테스트 실행 전 `docker compose up -d`로 PostgreSQL을 띄웁니다.
 - DB 스키마 변경은 `src/main/resources/db/migration`에 Flyway SQL(`V1__설명.sql`)로 추가합니다.
 - 비밀번호, API 키 등 민감한 정보는 저장소에 커밋하지 않습니다.
+
+### Apple 로그인 로컬 연동
+
+Apple 로그인을 실제로 연동할 때는 프로젝트 루트의 `.env`에 환경 변수를 추가합니다. 기존 파일이 있다면 그대로 사용합니다.
+
+```bash
+touch .env
+chmod 600 .env
+nano .env
+```
+
+```dotenv
+APPLE_CLIENT_ID='<앱의 Bundle ID>'
+APPLE_TEAM_ID='<Apple Team ID>'
+APPLE_KEY_ID='<Apple Key ID>'
+APPLE_PRIVATE_KEY='-----BEGIN PRIVATE KEY-----\n<개인 키 본문>\n-----END PRIVATE KEY-----'
+APPLE_REFRESH_TOKEN_ENCRYPTION_KEY='<로컬 전용 Base64 암호화 키>'
+APPLE_LOGIN_ENABLED=true
+```
+
+기존 `JWT_SECRET` 설정을 유지한 상태에서 실행합니다.
+
+```bash
+(set -a; source ./.env; set +a; ./gradlew bootRun)
+```
+
+- `APPLE_PRIVATE_KEY`에는 `.p8` 파일의 PEM 내용에서 줄바꿈을 `\n`으로 바꾼 한 줄의 값을 설정합니다. Docker Compose도 `.env`를 읽으므로 파일 경로나 `$(cat ...)` 같은 셸 명령을 값으로 사용하지 않습니다.
+- Refresh Token 암호화 키는 `openssl rand -base64 32`로 한 번 생성해 안전하게 보관하고 같은 로컬 DB를 사용하는 동안 유지합니다. JWT 서명 키와 공유하지 않습니다.
+- 일반 테스트에는 실제 Apple 인증 정보가 필요하지 않습니다. Apple 로그인을 활성화하지 않은 터미널에서 실행합니다.
+- 개발·운영 서버 설정은 [배포 가이드](deploy/README.md#환경-변수-추가)를 참고합니다.

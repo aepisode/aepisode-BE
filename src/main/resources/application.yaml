@@ -38,9 +38,25 @@ auth:
   refresh-token-retry-window-seconds: 30
   google:
     client-ids: ${GOOGLE_CLIENT_IDS}
+  apple:
+    enabled: ${APPLE_LOGIN_ENABLED:false}
+    client-id: ${APPLE_CLIENT_ID:}
+    team-id: ${APPLE_TEAM_ID:}
+    key-id: ${APPLE_KEY_ID:}
+    private-key: ${APPLE_PRIVATE_KEY:}
+    refresh-token-encryption-key: ${APPLE_REFRESH_TOKEN_ENCRYPTION_KEY:}
 
 management:
   endpoints:
     web:
       exposure:
         include: health
+
+consent:
+  resend:
+    enabled: ${RESEND_ENABLED:false}
+    api-key: ${RESEND_API_KEY:}
+    from: ${RESEND_FROM:}
+    namespace: ${RESEND_NAMESPACE:}
+    subject: ${GUARDIAN_CONSENT_EMAIL_SUBJECT:}
+    text: ${GUARDIAN_CONSENT_EMAIL_TEXT:}
