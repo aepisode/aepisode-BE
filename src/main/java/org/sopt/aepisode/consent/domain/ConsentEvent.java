@@ -40,7 +40,19 @@ public class ConsentEvent {
 	@Column(nullable = false, updatable = false)
 	private Instant createdAt;
 
+	public ConsentEvent(Long guardianId, ConsentPurpose purpose, String policyVersion, ConsentDecision decision) {
+		this.guardianId = guardianId;
+		this.purpose = purpose;
+		this.policyVersion = policyVersion;
+		this.decision = decision;
+		this.createdAt = Instant.now();
+	}
+
 	public boolean isAgreed() {
 		return decision == ConsentDecision.AGREED;
+	}
+
+	public boolean isSame(String policyVersion, ConsentDecision decision) {
+		return this.policyVersion.equals(policyVersion) && this.decision == decision;
 	}
 }
