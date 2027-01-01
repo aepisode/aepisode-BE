@@ -139,12 +139,13 @@ stories:
     operationId: getMyStories
     summary: 내 동화 목록 조회
     description: |
-      내가 만든 동화를 최신순으로 가져온다.
+      내가 만든 동화를 완성한 시간 최신순으로 가져온다.
 
       - 완성된 동화만 준다. 만드는 중이거나 실패한 동화는 넣지 않는다.
       - 만든 동화가 없으면 빈 배열을 준다.
       - 신고로 숨긴 동화는 넣지 않는다.
-      - 표지는 첫 장면 그림을 쓰되 따로 저장한 표지 이미지 주소를 준다.
+      - 표지는 첫 장면 그림을 쓰되 따로 저장한 표지 이미지 주소를 준다. 주소는 최대 1시간 동안 쓸 수 있고 더 일찍 만료될 수 있다. 표지를 불러오지 못하면 이 API를 다시 부른다.
+      - cursor는 받은 nextCursor를 그대로 보낸다. 앱에서 풀거나 만들지 않는다.
     parameters:
       - $ref: ../common.yaml#/parameters/Cursor
       - $ref: ../common.yaml#/parameters/Size
@@ -241,7 +242,8 @@ recommendedStories:
     description: |
       미리 만들어 둔 추천 동화를 가져온다.
 
-      - 정해진 순서로 모든 사용자에게 같은 동화 10편을 준다. 숨긴 동화는 넣지 않는다.
+      - 게시 시각 최신순으로 모든 사용자에게 같은 동화를 최대 10편 준다. 숨긴 동화와 게시 전인 동화는 넣지 않는다.
+      - 표지 주소는 최대 1시간 동안 쓸 수 있고 더 일찍 만료될 수 있다. 표지를 불러오지 못하면 이 API를 다시 부른다.
       - 별을 쓰지 않는다. 대화 가이드는 제공하지 않는다.
     responses:
       '200':
@@ -501,7 +503,7 @@ schemas:
             type: string
             nullable: true
             description: 다음 목록의 cursor. 마지막이면 null
-            example: eyJpZCI6ODF9
+            example: MTc5ODQ0MDMwMDAwMDAwMDo4MQ
           hasNext:
             type: boolean
             description: 다음 목록이 있는지

@@ -22,9 +22,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -41,10 +43,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.child.service.ChildService;
 import org.sopt.aepisode.consent.service.ConsentService;
+import org.sopt.aepisode.global.exception.BusinessException;
 import org.sopt.aepisode.script.ScriptFixtures;
+import org.sopt.aepisode.script.domain.Script;
 import org.sopt.aepisode.script.domain.ScriptContent;
 import org.sopt.aepisode.script.domain.ScriptStatus;
 import org.sopt.aepisode.script.exception.ScriptAiException;
+import org.sopt.aepisode.script.exception.ScriptErrorCode;
 import org.sopt.aepisode.script.repository.ScriptRepository;
 import org.sopt.aepisode.script.service.ContentSafetyChecker;
 import org.sopt.aepisode.script.service.ScriptGenerationRequester;
@@ -59,6 +64,8 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.auditing.AuditingHandler;
+import org.springframework.data.auditing.CurrentDateTimeProvider;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -102,6 +109,9 @@ class ScriptApiIntegrationTest {
 
 	@Autowired
 	private PlatformTransactionManager transactionManager;
+
+	@Autowired
+	private AuditingHandler auditingHandler;
 
 	@MockitoBean
 	private ScriptWriter scriptWriter;
@@ -344,6 +354,22 @@ class ScriptApiIntegrationTest {
 	}
 
 	@Test
+	void 오래_기다린_작업은_AI를_부르지_않고_실패로_끝낸다() throws Exception {
+		holdGeneration();
+		Long previousId = saveReadyScript();
+		create(UUID.randomUUID(), WORRY).andExpect(status().isAccepted());
+		Long waitingId = scriptIds().stream().filter(id -> !id.equals(previousId)).findFirst().orElseThrow();
+		jdbcTemplate.update("UPDATE script SET created_at = now() - interval '21 minutes' WHERE id = ?", waitingId);
+
+		scriptGenerationService.generate(waitingId);
+
+		verify(scriptWriter, never()).write(any());
+		assertThat(scriptStatus(waitingId)).isEqualTo("FAILED");
+		assertThat(scriptStatus(previousId)).isEqualTo("READY");
+		assertThat(usedCount()).isZero();
+	}
+
+	@Test
 	void 늦게_시작한_대본은_시작한_때부터_10분을_센다() throws Exception {
 		holdGeneration();
 		create(UUID.randomUUID(), WORRY).andExpect(status().isAccepted());
@@ -370,7 +396,8 @@ class ScriptApiIntegrationTest {
 		starting.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 		getting.executeWithoutResult(status -> {
 			scriptRepository.findById(scriptId).orElseThrow();
-			starting.executeWithoutResult(inner -> assertThat(scriptStore.start(scriptId)).isPresent());
+			starting.executeWithoutResult(inner ->
+					jdbcTemplate.update("UPDATE script SET started_at = now() WHERE id = ?", scriptId));
 			scriptStore.get(guardianId, scriptId);
 		});
 
@@ -500,6 +527,21 @@ class ScriptApiIntegrationTest {
 	}
 
 	@Test
+	void 보관_기간이_지난_대본은_404로_답한다() throws Exception {
+		Long scriptId = saveReadyScript();
+		// DB가 만료일을 완성일에서 7일 뒤로 강제하므로 세 시각을 함께 옮긴다.
+		String moveBack = """
+				UPDATE script SET created_at = created_at - ?::interval, completed_at = completed_at - ?::interval,
+					expires_at = expires_at - ?::interval WHERE id = ?
+				""";
+		jdbcTemplate.update(moveBack, "167 hours", "167 hours", "167 hours", scriptId);
+		getScript(guardianId, scriptId).andExpect(status().isOk());
+
+		jdbcTemplate.update(moveBack, "1 hour", "1 hour", "1 hour", scriptId);
+		expectError(getScript(guardianId, scriptId), 404, "SCRIPT_404_001");
+	}
+
+	@Test
 	void 로그인하지_않으면_401로_거부한다() throws Exception {
 		mockMvc.perform(get(PATH + "/1")).andExpect(status().isUnauthorized());
 		mockMvc.perform(post(PATH).header("Idempotency-Key", UUID.randomUUID())
@@ -568,6 +610,31 @@ class ScriptApiIntegrationTest {
 		jdbcTemplate.update("UPDATE script_daily_usage SET generation_count = ? WHERE guardian_id = ? AND usage_date = ?",
 				DAILY_LIMIT - 1, guardianId, today);
 		create(UUID.randomUUID(), WORRY).andExpect(status().isAccepted());
+	}
+
+	@Test
+	void 저장_직후_자정이_지나도_접수한_날의_횟수를_확인하고_차감한다() {
+		LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+		saveUsage(today.minusDays(1), DAILY_LIMIT);
+		// 저장할 때는 어제였고, 횟수를 확인할 때는 오늘이 된 상황을 만든다.
+		auditingHandler.setDateTimeProvider(() -> Optional.of(LocalDateTime.now().minusDays(1)));
+		try {
+			assertThatThrownBy(() -> scriptStore.create(guardianId, UUID.randomUUID().toString(), WORRY))
+					.isInstanceOfSatisfying(BusinessException.class, exception ->
+							assertThat(exception.getErrorCode()).isEqualTo(ScriptErrorCode.DAILY_LIMIT_EXCEEDED));
+			assertThat(scriptIds()).isEmpty();
+
+			jdbcTemplate.update("UPDATE script_daily_usage SET generation_count = ? WHERE guardian_id = ?",
+					DAILY_LIMIT - 1, guardianId);
+			Script script = scriptStore.create(guardianId, UUID.randomUUID().toString(), WORRY);
+			scriptStore.complete(script.getId(), ScriptFixtures.content());
+		} finally {
+			auditingHandler.setDateTimeProvider(CurrentDateTimeProvider.INSTANCE);
+		}
+
+		assertThat(jdbcTemplate.queryForList(
+				"SELECT usage_date || ':' || generation_count FROM script_daily_usage WHERE guardian_id = ?",
+				String.class, guardianId)).containsExactly(today.minusDays(1) + ":" + DAILY_LIMIT);
 	}
 
 	@Test

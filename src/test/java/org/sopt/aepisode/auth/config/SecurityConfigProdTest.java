@@ -12,6 +12,7 @@ import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.sopt.aepisode.script.service.ScriptService;
+import org.sopt.aepisode.story.service.StoryService;
 import org.springdoc.core.configuration.SpringDocConfiguration;
 import org.springdoc.core.properties.SpringDocConfigProperties;
 import org.springdoc.core.properties.SwaggerUiConfigProperties;
@@ -55,6 +56,9 @@ class SecurityConfigProdTest {
 
 	@MockitoBean
 	private ScriptService scriptService;
+
+	@MockitoBean
+	private StoryService storyService;
 
 	@MockitoBean
 	private AuthenticatedUserService authenticatedUserService;

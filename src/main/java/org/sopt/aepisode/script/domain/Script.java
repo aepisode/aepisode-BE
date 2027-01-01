@@ -77,8 +77,16 @@ public class Script extends BaseTimeEntity {
 		return status == ScriptStatus.GENERATING;
 	}
 
+	public boolean isExpired() {
+		return expiresAt != null && !expiresAt.isAfter(Instant.now());
+	}
+
 	public boolean isRegenerable() {
 		return status == ScriptStatus.READY && !rewriteUsed;
+	}
+
+	public void start() {
+		this.startedAt = Instant.now();
 	}
 
 	public void complete(ScriptContent content) {

@@ -81,11 +81,12 @@ resource "aws_instance" "app" {
   iam_instance_profile = aws_iam_instance_profile.app_server.name
 
   # IMDSv2 강제 (메타데이터 탈취 공격 방지)
-  # hop 제한 1: 서버 자체만 역할 자격 증명을 받을 수 있고, 도커 컨테이너(앱)는 받지 못한다
+  # 앱 컨테이너가 IMDSv2 응답을 받을 수 있도록 홉 제한을 2로 설정한다.
+  # 컨테이너의 IPv4 메타데이터 접근은 호스트 방화벽에서 br-aep-dev 경로로 제한한다.
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
-    http_put_response_hop_limit = 1
+    http_put_response_hop_limit = 2
   }
 
   # CPU 크레딧을 다 쓰면 느려질 뿐, 초과 요금은 나오지 않도록 (기본값 unlimited는 초과분 과금)

@@ -170,7 +170,41 @@ LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-
    sudo apt-get install -y amazon-ecr-credential-helper
    ```
    - 도우미는 EC2 역할로 그때그때 ECR 로그인 토큰을 받아 씁니다. `deploy.sh`가 이 폴더 전용 docker 설정(`deploy/.docker/config.json`)에 "ECR은 도우미 사용"만 적고, 토큰 캐시도 꺼서 서버에 로그인 정보가 남지 않습니다.
-   - EC2 메타데이터 hop 제한이 1이라 앱 컨테이너는 이 역할을 쓸 수 없습니다.
+   - 개발 앱(`app-dev`)은 S3 업로드에 EC2 역할을 사용합니다. IMDSv2는 필수이며, Docker 브리지를 거쳐 응답을 받을 수 있도록 홉 제한을 2로 설정합니다.
+   - 홉 제한을 적용하기 전에 호스트 방화벽 규칙(`deploy/configure-imds-access.sh`)을 설치하고, IPv4 메타데이터 접근을 허용하는 `br-aep-dev` 브리지에 `app-dev`만 연결돼 있는지 확인합니다.
+
+### EC2 메타데이터 접근 제한 설치
+
+새 EC2를 준비하거나 방화벽 스크립트·systemd 설정을 변경했을 때 진행합니다. 두 파일은 자동 배포 대상에서 제외되어 있으므로, 배포할 커밋에 포함된 버전을 서버에 직접 설치합니다.
+
+1. 로컬 저장소 루트에서 두 파일을 EC2로 전송합니다. `<키 파일 경로>`와 `<서버 IP>`는 접속 환경에 맞게 바꿉니다.
+
+   ```bash
+   scp -i "<키 파일 경로>" deploy/configure-imds-access.sh deploy/systemd/docker.service.d/10-imds-access.conf ubuntu@<서버 IP>:~/
+   ```
+
+2. EC2에 접속해 스크립트와 Docker 서비스 설정을 순서대로 설치하고, 현재 실행 중인 서버에도 규칙을 적용합니다. 이 단계에서는 Docker를 재시작할 필요가 없습니다.
+
+   ```bash
+   sudo install -o root -g root -m 0755 ~/configure-imds-access.sh /usr/local/sbin/configure-imds-access.sh
+   sudo install -D -o root -g root -m 0644 ~/10-imds-access.conf /etc/systemd/system/docker.service.d/10-imds-access.conf
+   sudo systemctl daemon-reload
+   sudo /usr/local/sbin/configure-imds-access.sh
+   ```
+
+3. Docker 시작 전후에 스크립트가 등록됐는지, 현재 방화벽에서 차단 규칙이 먼저 적용되는지 확인합니다.
+
+   ```bash
+   systemctl show docker.service -p ExecStartPre -p ExecStartPost
+   sudo iptables -S FORWARD
+   sudo iptables -S DOCKER-USER
+   ```
+
+   `ExecStartPre`와 `ExecStartPost` 양쪽에 `/usr/local/sbin/configure-imds-access.sh`가 보여야 합니다. `FORWARD`의 첫 번째 전달 규칙은 `DOCKER-USER`로 이동해야 하고, `DOCKER-USER`의 첫 번째 규칙은 `br-aep-dev` 이외의 인터페이스에서 `169.254.169.254/32`로 향하는 패킷을 `DROP`해야 합니다.
+
+4. 개발 앱 배포 후 `docker inspect app-dev --format '{{json .NetworkSettings.Networks}}'`로 전용 네트워크 이름을 확인합니다. `docker network inspect <전용 네트워크 이름>`의 `Options`에서 브리지 이름이 `br-aep-dev`인지, `Containers`에는 `app-dev`만 있는지 확인한 뒤 EC2 메타데이터 홉 제한을 `2`로 적용합니다.
+
+5. 다음 정기 점검에서 EC2를 재부팅한 뒤 `systemctl is-active docker`가 `active`인지 확인하고, 3단계의 명령을 다시 실행해 방화벽 규칙과 순서가 복원됐는지 확인합니다.
 
 ### 환경 변수 추가
 

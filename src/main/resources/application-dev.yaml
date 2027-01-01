@@ -9,5 +9,9 @@ spring:
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
 
+app:
+  s3:
+    bucket: ${AWS_S3_BUCKET}
+    region: ${AWS_REGION:ap-southeast-2}
 script:
   generation-queue: ${DEV_SCRIPT_GENERATION_QUEUE}

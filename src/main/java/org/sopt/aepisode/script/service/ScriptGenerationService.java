@@ -31,6 +31,8 @@ public class ScriptGenerationService {
 	private final ScriptWriter scriptWriter;
 	private final ContentSafetyChecker contentSafetyChecker;
 
+	// 시작한 뒤 서버가 꺼지면 같은 메시지가 다시 와도 이어서 만들지 않는다. 이미 부른 AI 비용을 또 쓸 수 있어서다.
+	// 멈춘 대본은 제한 시간이 지나면 ScriptStore가 실패로 바꾸고, 부모가 다시 요청한다.
 	public void generate(Long scriptId) {
 		Optional<Script> started = scriptStore.start(scriptId);
 		if (started.isEmpty()) {
@@ -71,7 +73,18 @@ public class ScriptGenerationService {
 					throw exception;
 				}
 				log.warn("Script generation step retried: {}", exception.getMessage());
+				waitBeforeRetry(exception);
 			}
+		}
+	}
+
+	private void waitBeforeRetry(ScriptAiException exception) {
+		try {
+			Thread.sleep(exception.getRetryDelay());
+		} catch (InterruptedException interrupted) {
+			// 서버가 꺼지는 중이므로 다시 부르지 않고 실패로 끝낸다.
+			// 중단 표시를 다시 켜면 DB 연결을 얻지 못해 실패도 저장할 수 없으므로 켜지 않는다.
+			throw exception;
 		}
 	}
 

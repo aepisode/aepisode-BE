@@ -71,7 +71,15 @@ services:
     environment:
       <<: *app-env
       SPRING_PROFILES_ACTIVE: dev
+    networks:
+      app: {}
+      dev-egress:
+        gw_priority: 1
 
 networks:
   app:
     name: aepisode
+  dev-egress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-aep-dev
