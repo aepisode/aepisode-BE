@@ -8,6 +8,11 @@ spring:
     name: aepisode
   profiles:
     default: local
+  datasource:
+    hikari:
+      data-source-properties:
+        # DB 오류 메시지에 저장하려던 값(고민, 대본)이 붙어 로그에 남는 것을 막는다.
+        logServerErrorDetail: false
   jpa:
     open-in-view: false
     hibernate:
@@ -19,7 +24,17 @@ spring:
     retry:
       max-attempts: 0
     openai:
+      # 키가 없어도 서버는 켜진다. 그때 AI를 부르면 인증 오류로 실패한다.
+      api-key: ${OPENAI_API_KEY:not-set}
       max-retries: 0
+    # 지금은 대본에 쓰는 글 모델만 켠다. 그림을 연결할 때 image를 openai로 바꾼다.
+    model:
+      embedding: none
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
 
 # 스웨거 화면은 코드가 아니라 명세 파일(resources/openapi)을 보여준다
 springdoc:
@@ -45,6 +60,23 @@ auth:
     key-id: ${APPLE_KEY_ID:}
     private-key: ${APPLE_PRIVATE_KEY:}
     refresh-token-encryption-key: ${APPLE_REFRESH_TOKEN_ENCRYPTION_KEY:}
+
+script:
+  # 하루에 만들 수 있는 대본 수. 기획 테스트 뒤에 정한다 (C-1)
+  daily-limit: ${SCRIPT_DAILY_LIMIT:5}
+  worry-checks-per-minute: 5
+  # 시작한 뒤 이 시간이 지나도 끝나지 않으면 실패로 바꾼다. AI 호출을 모두 기다렸다가 다시 시도한 시간(약 9분 20초)보다 길어야 한다.
+  generation-timeout: 10m
+  # 접수한 뒤 이 시간이 지나도 시작하지 못하면 실패로 바꾼다. 1편에 1분 안팎이면 대기열이 가득 차도 충분하다.
+  waiting-timeout: 20m
+  writer:
+    model: gpt-6.2-sol
+    reasoning-effort: low
+    timeout: 90s
+  safety:
+    model: gpt-6-luna
+    reasoning-effort: low
+    timeout: 10s
 
 management:
   endpoints:
