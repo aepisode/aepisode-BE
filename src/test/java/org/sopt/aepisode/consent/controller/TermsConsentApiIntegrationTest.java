@@ -191,9 +191,14 @@ class TermsConsentApiIntegrationTest {
 	}
 
 	@Test
-	void 필수_약관을_거절하거나_빠뜨리면_400이고_아무것도_저장하지_않는다() throws Exception {
+	void 필수_약관을_거절하면_400이고_아무것도_저장하지_않는다() throws Exception {
 		expectRejected(body("1:true", "2:true", "3:true", "4:false", "5:true"), 400, "CONSENT_400_001");
-		expectRejected(body("1:true", "2:true", "3:true", "5:true"), 400, "CONSENT_400_001");
+	}
+
+	@Test
+	void 필수_약관이_요청에_없으면_예전_목록으로_보고_409다() throws Exception {
+		expectRejected(body("1:true", "2:true", "3:true", "5:true"), 409, "TERMS_409_001");
+		expectRejected(body("1:true", "2:true", "3:false"), 409, "TERMS_409_001");
 	}
 
 	@Test

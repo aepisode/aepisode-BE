@@ -34,7 +34,11 @@ public class TermsConsentService implements RequiredTermsConsentReader {
 	@Transactional
 	public SaveConsentsResponse saveConsents(Long guardianId, List<Agreement> agreements) {
 		Map<Terms, Boolean> agreedByTerms = toAgreedByTerms(agreements);
-		if (!Terms.requiredTerms().stream().allMatch(terms -> agreedByTerms.getOrDefault(terms, false))) {
+		// 필수 약관이 요청에 아예 없으면 그 약관이 추가되기 전의 목록을 앱이 보여 준 경우다. 거절과 구분해 다시 조회하게 한다.
+		if (!agreedByTerms.keySet().containsAll(Terms.requiredTerms())) {
+			throw new BusinessException(ConsentErrorCode.TERMS_CHANGED);
+		}
+		if (!Terms.requiredTerms().stream().allMatch(agreedByTerms::get)) {
 			throw new BusinessException(ConsentErrorCode.REQUIRED_TERMS_NOT_AGREED);
 		}
 		// 같은 요청이 동시에 오면 둘 다 이력이 없다고 보고 두 번 저장할 수 있어, 보호자 행을 잠그고 확인한다.
