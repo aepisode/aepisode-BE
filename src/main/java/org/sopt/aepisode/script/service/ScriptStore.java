@@ -78,13 +78,21 @@ public class ScriptStore {
 		}
 	}
 
-	// 이미 시작했거나 끝난 작업이면 비어 있다. 같은 메시지가 두 번 와도 AI를 한 번만 부른다.
+	// 이미 시작했거나 끝난 작업이면 비어 있다. 줄을 잠그고 확인해서, 같은 메시지가 동시에 두 번 와도 AI를 한 번만 부른다.
 	@Transactional
 	public Optional<Script> start(Long scriptId) {
-		if (scriptRepository.markStarted(scriptId, Instant.now()) == 0) {
+		Optional<Script> waiting = findGeneratingForUpdate(scriptId).filter(script -> script.getStartedAt() == null);
+		if (waiting.isEmpty()) {
 			return Optional.empty();
 		}
-		return scriptRepository.findById(scriptId);
+		Script script = waiting.get();
+		// 너무 오래 기다린 대본은 부모가 이미 떠났을 수 있어, 비용을 쓰지 않고 실패로 끝낸다.
+		if (isStuck(script)) {
+			script.fail(ScriptFailReason.AI_ERROR);
+			return Optional.empty();
+		}
+		script.start();
+		return waiting;
 	}
 
 	// 완성 저장, 횟수 차감, 이전 대본 삭제는 함께 성공하거나 함께 취소돼야 한다.

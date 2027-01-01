@@ -129,12 +129,23 @@ class OpenAiScriptIntegrationTest {
 	}
 
 	@ParameterizedTest
-	@CsvSource({"429,7,7", "429,0,0", "503,7,7", "429,3600,20", "429,,3", "500,Wed,3"})
-	void 오류_응답이_알려_준_시간만큼_최대_20초_기다리고_없으면_3초_기다린다(int status, String retryAfter, long seconds) {
+	@CsvSource({"429,7,7", "429,0,0", "503,7,7", "429,60,60", "429,,3", "500,Wed,3"})
+	void 오류_응답이_알려_준_시간만큼_기다리고_없으면_3초_기다린다(int status, String retryAfter, long seconds) {
 		RESPONSES.add(new FakeResponse(status, "{}", 0, retryAfter));
 
 		assertThatThrownBy(() -> scriptWriter.write(PROMPT)).isInstanceOfSatisfying(ScriptAiException.class,
-				exception -> assertThat(exception.getRetryDelay()).isEqualTo(Duration.ofSeconds(seconds)));
+				exception -> {
+					assertThat(exception.isRetryable()).isTrue();
+					assertThat(exception.getRetryDelay()).isEqualTo(Duration.ofSeconds(seconds));
+				});
+	}
+
+	@ParameterizedTest
+	@CsvSource({"429,61", "503,3600"})
+	void 오류_응답이_60초_넘게_기다리라고_하면_다시_부르지_않는다(int status, String retryAfter) {
+		RESPONSES.add(new FakeResponse(status, "{}", 0, retryAfter));
+
+		assertAiError(() -> scriptWriter.write(PROMPT), false);
 	}
 
 	@Test

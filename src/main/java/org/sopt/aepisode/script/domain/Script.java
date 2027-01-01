@@ -85,6 +85,10 @@ public class Script extends BaseTimeEntity {
 		return status == ScriptStatus.READY && !rewriteUsed;
 	}
 
+	public void start() {
+		this.startedAt = Instant.now();
+	}
+
 	public void complete(ScriptContent content) {
 		this.content = content;
 		this.title = content.title();

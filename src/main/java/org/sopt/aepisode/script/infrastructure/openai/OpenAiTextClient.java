@@ -29,8 +29,8 @@ class OpenAiTextClient {
 	private static final int SERVER_ERROR = 500;
 
 	private static final Duration DEFAULT_RETRY_DELAY = Duration.ofSeconds(3);
-	// 기다리는 동안 다른 대본도 만들지 못하므로 오래 기다리지 않는다.
-	private static final Duration MAX_RETRY_DELAY = Duration.ofSeconds(20);
+	// 이보다 오래 기다리면 대본 제한 시간을 넘길 수 있고, 다른 대본도 만들지 못한다.
+	private static final Duration MAX_RETRY_DELAY = Duration.ofSeconds(60);
 
 	private final AiClient aiClient;
 	private final ChatModel chatModel;
@@ -50,9 +50,12 @@ class OpenAiTextClient {
 			throw exception;
 		} catch (OpenAIServiceException exception) {
 			int status = exception.statusCode();
-			boolean retryable = status == REQUEST_TIMEOUT || status == TOO_MANY_REQUESTS || status >= SERVER_ERROR;
+			Duration retryDelay = retryDelay(exception);
+			// 알려 준 시간보다 일찍 부르면 또 실패하기 쉬우므로, 다 기다릴 수 없으면 다시 부르지 않는다.
+			boolean retryable = (status == REQUEST_TIMEOUT || status == TOO_MANY_REQUESTS || status >= SERVER_ERROR)
+					&& retryDelay.compareTo(MAX_RETRY_DELAY) <= 0;
 			// 공급자 예외에는 요청 내용이 섞일 수 있어 원인으로 넘기지 않고 상태 코드만 남긴다.
-			throw new ScriptAiException("OpenAI 오류 응답: " + status, retryable, retryDelay(exception));
+			throw new ScriptAiException("OpenAI 오류 응답: " + status, retryable, retryDelay);
 		} catch (OpenAIIoException exception) {
 			throw new ScriptAiException("OpenAI 연결 실패 또는 시간 초과", true);
 		} catch (RuntimeException exception) {
@@ -80,7 +83,6 @@ class OpenAiTextClient {
 		return exception.headers().values("Retry-After").stream().findFirst()
 				.filter(seconds -> seconds.matches("\\d{1,9}"))
 				.map(seconds -> Duration.ofSeconds(Long.parseLong(seconds)))
-				.map(delay -> delay.compareTo(MAX_RETRY_DELAY) > 0 ? MAX_RETRY_DELAY : delay)
 				.orElse(DEFAULT_RETRY_DELAY);
 	}
 
