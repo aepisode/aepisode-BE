@@ -1,4 +1,4 @@
-package org.sopt.aepisode.auth.client.google;
+package org.sopt.aepisode.auth.infrastructure.google;
 
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder;

@@ -1,4 +1,4 @@
-package org.sopt.aepisode.auth.client.google;
+package org.sopt.aepisode.auth.infrastructure.google;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
