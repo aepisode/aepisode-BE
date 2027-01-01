@@ -42,3 +42,43 @@ output "uploads_bucket_name" {
   description = "개발 환경 파일 업로드용 S3 버킷 이름"
   value       = aws_s3_bucket.uploads.bucket
 }
+
+output "dev_script_generation_queue_name" {
+  description = "개발 대본 생성 큐 이름"
+  value       = aws_sqs_queue.jobs["dev-script-generation"].name
+}
+
+output "dev_script_generation_dlq_name" {
+  description = "개발 대본 생성 DLQ 이름"
+  value       = aws_sqs_queue.dlq["dev-script-generation"].name
+}
+
+output "dev_story_production_queue_name" {
+  description = "개발 동화 제작 큐 이름"
+  value       = aws_sqs_queue.jobs["dev-story-production"].name
+}
+
+output "dev_story_production_dlq_name" {
+  description = "개발 동화 제작 DLQ 이름"
+  value       = aws_sqs_queue.dlq["dev-story-production"].name
+}
+
+output "prod_script_generation_queue_name" {
+  description = "운영 대본 생성 큐 이름"
+  value       = aws_sqs_queue.jobs["prod-script-generation"].name
+}
+
+output "prod_script_generation_dlq_name" {
+  description = "운영 대본 생성 DLQ 이름"
+  value       = aws_sqs_queue.dlq["prod-script-generation"].name
+}
+
+output "prod_story_production_queue_name" {
+  description = "운영 동화 제작 큐 이름"
+  value       = aws_sqs_queue.jobs["prod-story-production"].name
+}
+
+output "prod_story_production_dlq_name" {
+  description = "운영 동화 제작 DLQ 이름"
+  value       = aws_sqs_queue.dlq["prod-story-production"].name
+}
