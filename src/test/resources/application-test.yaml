@@ -6,6 +6,9 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/aepisode}
     username: ${DB_USERNAME:aepisode}
     password: ${DB_PASSWORD:aepisode}
+    hikari:
+      # 설정이 다른 테스트마다 연결 풀이 따로 생긴다. 기본값이면 쓰지 않는 연결도 10개씩 잡아 DB 한도(100개)를 넘는다.
+      minimum-idle: 1
 
 jwt:
   secret: dGVzdC1vbmx5LWtleS1mb3ItYWVwaXNvZGUtYXV0aCE=
