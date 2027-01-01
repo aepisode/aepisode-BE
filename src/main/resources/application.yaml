@@ -36,6 +36,8 @@ auth:
   nonce-expiration-seconds: 300
   refresh-token-expiration-seconds: 2592000
   refresh-token-retry-window-seconds: 30
+  google:
+    client-ids: ${GOOGLE_CLIENT_IDS}
   apple:
     enabled: ${APPLE_LOGIN_ENABLED:false}
     client-id: ${APPLE_CLIENT_ID:}
