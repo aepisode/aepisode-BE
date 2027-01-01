@@ -13,6 +13,7 @@ import org.sopt.aepisode.consent.service.TermsConsentService;
 import org.sopt.aepisode.script.service.ScriptService;
 import org.sopt.aepisode.consent.service.GuardianConsentService;
 import org.sopt.aepisode.star.service.StarService;
+import org.sopt.aepisode.story.service.StoryProductionService;
 import org.sopt.aepisode.story.service.StoryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -56,6 +57,9 @@ class OpenApiDocsConfigProdTest {
 
 	@MockitoBean
 	private StoryService storyService;
+
+	@MockitoBean
+	private StoryProductionService storyProductionService;
 
 	@MockitoBean
 	private AuthenticatedUserService authenticatedUserService;

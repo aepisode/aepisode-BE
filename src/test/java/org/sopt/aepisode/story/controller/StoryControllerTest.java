@@ -17,6 +17,7 @@ import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.sopt.aepisode.story.dto.response.GetRecommendedStoriesResponse;
 import org.sopt.aepisode.story.dto.response.GetRecommendedStoriesResponse.StoryItem;
+import org.sopt.aepisode.story.service.StoryProductionService;
 import org.sopt.aepisode.story.service.StoryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -38,6 +39,9 @@ class StoryControllerTest {
 
     @MockitoBean
     private StoryService storyService;
+
+    @MockitoBean
+    private StoryProductionService storyProductionService;
 
     @MockitoBean
     private AuthSessionService authSessionService;
