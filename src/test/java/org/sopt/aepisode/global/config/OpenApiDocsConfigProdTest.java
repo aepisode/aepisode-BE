@@ -8,6 +8,7 @@ import org.sopt.aepisode.auth.config.SecurityConfig;
 import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
+import org.sopt.aepisode.consent.service.GuardianConsentService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -29,6 +30,9 @@ class OpenApiDocsConfigProdTest {
 
 	@MockitoBean
 	private AuthSessionService authSessionService;
+
+	@MockitoBean
+	private GuardianConsentService guardianConsentService;
 
 	@MockitoBean
 	private TokenReissueService tokenReissueService;
