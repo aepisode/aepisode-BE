@@ -42,3 +42,25 @@ resource "aws_sqs_queue_redrive_allow_policy" "dlq" {
     sourceQueueArns   = [aws_sqs_queue.jobs[each.key].arn]
   })
 }
+
+# DLQ 이동은 SQS가 처리하므로 앱에는 원본 큐 접근 권한만 부여한다.
+resource "aws_iam_role_policy" "app_server_sqs" {
+  name = "${var.project}-sqs-jobs"
+  role = aws_iam_role.app_server.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid    = "ProcessJobMessages"
+      Effect = "Allow"
+      Action = [
+        "sqs:SendMessage",
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueUrl",
+        "sqs:GetQueueAttributes",
+      ]
+      Resource = [for queue in aws_sqs_queue.jobs : queue.arn]
+    }]
+  })
+}
