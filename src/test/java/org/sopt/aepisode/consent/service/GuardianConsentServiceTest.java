@@ -30,9 +30,9 @@ class GuardianConsentServiceTest {
     private static final OffsetDateTime CHECKED_AT = OffsetDateTime.parse("2026-12-31T06:00:00Z");
     // DB에서 읽은 시각처럼 UTC와 소수점 이하 초를 넣는다.
     private static final OffsetDateTime SENT_AT = OffsetDateTime.parse("2026-12-31T06:00:02.123456Z");
-    private static final OffsetDateTime REPLIED_AT = OffsetDateTime.parse("2026-12-31T16:30:00.987654Z");
+    private static final OffsetDateTime REPLIED_AT = OffsetDateTime.parse("2026-12-30T16:30:00.987654Z");
     private static final OffsetDateTime SENT_AT_RESPONSE = OffsetDateTime.parse("2026-12-31T15:00:02+09:00");
-    private static final OffsetDateTime REPLIED_AT_RESPONSE = OffsetDateTime.parse("2027-01-01T01:30:00+09:00");
+    private static final OffsetDateTime REPLIED_AT_RESPONSE = OffsetDateTime.parse("2026-12-31T01:30:00+09:00");
 
     @Mock
     private AuthenticatedUserService authenticatedUserService;
@@ -109,7 +109,7 @@ class GuardianConsentServiceTest {
     @Test
     void 회신을_받은_뒤_다시_보내도_회신_상태를_유지한다() {
         GuardianNotice resent = GuardianNotice.sent(GUARDIAN_ID, EMAIL, CHECKED_AT, SENT_AT);
-        GuardianNotice replied = GuardianNotice.sent(GUARDIAN_ID, EMAIL, CHECKED_AT, SENT_AT.minusDays(1));
+        GuardianNotice replied = GuardianNotice.sent(GUARDIAN_ID, EMAIL, CHECKED_AT.minusDays(1), SENT_AT.minusDays(1));
         ReflectionTestUtils.setField(replied, "repliedAt", REPLIED_AT);
         givenNotices(resent, resent, replied);
 
