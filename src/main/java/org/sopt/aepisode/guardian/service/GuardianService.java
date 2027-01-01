@@ -38,6 +38,11 @@ public class GuardianService {
 		return Optional.of(new GuardianLoginResult(guardian.getId(), isNewUser));
 	}
 
+	@Transactional(readOnly = true)
+	public Optional<String> findLoginEmail(Long guardianId) {
+		return guardianRepository.findById(guardianId).map(Guardian::getLoginEmail);
+	}
+
 	@Transactional(propagation = Propagation.MANDATORY)
 	public boolean lockActiveGuardian(Long guardianId) {
 		return guardianRepository.findForUpdateById(guardianId)

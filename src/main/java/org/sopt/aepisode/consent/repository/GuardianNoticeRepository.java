@@ -1,7 +1,5 @@
 package org.sopt.aepisode.consent.repository;
 
-import java.util.Optional;
-
 import jakarta.persistence.LockModeType;
 import org.sopt.aepisode.consent.domain.GuardianNotice;
 import org.sopt.aepisode.consent.domain.GuardianNoticeStatus;
@@ -10,12 +8,17 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Optional;
+
 public interface GuardianNoticeRepository extends JpaRepository<GuardianNotice, Long> {
 
     Optional<GuardianNotice> findFirstByGuardianIdOrderByIdDesc(Long guardianId);
 
     Optional<GuardianNotice> findFirstByGuardianIdAndStatusOrderBySentAtDescIdDesc(
-            Long guardianId, GuardianNoticeStatus status);
+            Long guardianId, GuardianNoticeStatus status
+    );
+
+    Optional<GuardianNotice> findFirstByGuardianIdAndRepliedAtIsNotNullOrderByRepliedAtDescIdDesc(Long guardianId);
 
     boolean existsByGuardianIdAndStatus(Long guardianId, GuardianNoticeStatus status);
 
