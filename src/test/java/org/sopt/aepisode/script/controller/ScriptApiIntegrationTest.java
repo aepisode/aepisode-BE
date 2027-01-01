@@ -139,7 +139,6 @@ class ScriptApiIntegrationTest {
 		guardianId = saveGuardian();
 		saveChild(guardianId);
 		saveConsent(guardianId, "AGREED");
-		saveStar(guardianId, 1);
 		when(safetyChecker.isSafeWorry(anyString())).thenReturn(true);
 		when(safetyChecker.isSafeScript(any())).thenReturn(true);
 		when(scriptWriter.write(any())).thenReturn("초안");
@@ -587,7 +586,8 @@ class ScriptApiIntegrationTest {
 
 	@Test
 	void 별이_없으면_409로_거부한다() throws Exception {
-		saveStar(guardianId, -1);
+		starService.checkHasStar(guardianId);
+		useStar(guardianId);
 
 		expectRejected(create(UUID.randomUUID(), WORRY), 409, "STAR_409_001");
 	}
@@ -753,11 +753,11 @@ class ScriptApiIntegrationTest {
 				""", guardian, decision);
 	}
 
-	private void saveStar(Long guardian, int delta) {
+	private void useStar(Long guardian) {
 		jdbcTemplate.update("""
 				INSERT INTO star_entry (guardian_id, entry_type, delta, business_date, event_key, created_at)
-				VALUES (?, 'TEST', ?, current_date, ?, now())
-				""", guardian, delta, UUID.randomUUID().toString());
+				VALUES (?, 'USE', -1, current_date, ?, now())
+				""", guardian, UUID.randomUUID().toString());
 	}
 
 	private void saveUsage(LocalDate date, int count) {
