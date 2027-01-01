@@ -51,6 +51,10 @@ services:
     environment:
       <<: *app-env
       SPRING_PROFILES_ACTIVE: prod
+    networks: &prod-networks
+      app: {}
+      prod-egress:
+        gw_priority: 1
 
   app-prod-green:
     <<: *app
@@ -60,6 +64,7 @@ services:
     environment:
       <<: *app-env
       SPRING_PROFILES_ACTIVE: prod
+    networks: *prod-networks
 
   app-dev:
     <<: *app
@@ -83,3 +88,7 @@ networks:
     driver: bridge
     driver_opts:
       com.docker.network.bridge.name: br-aep-dev
+  prod-egress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-aep-prod

@@ -170,8 +170,8 @@ LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-
    sudo apt-get install -y amazon-ecr-credential-helper
    ```
    - 도우미는 EC2 역할로 그때그때 ECR 로그인 토큰을 받아 씁니다. `deploy.sh`가 이 폴더 전용 docker 설정(`deploy/.docker/config.json`)에 "ECR은 도우미 사용"만 적고, 토큰 캐시도 꺼서 서버에 로그인 정보가 남지 않습니다.
-   - 개발 앱(`app-dev`)은 S3 업로드에 EC2 역할을 사용합니다. IMDSv2는 필수이며, Docker 브리지를 거쳐 응답을 받을 수 있도록 홉 제한을 2로 설정합니다.
-   - 홉 제한을 적용하기 전에 호스트 방화벽 규칙(`deploy/configure-imds-access.sh`)을 설치하고, IPv4 메타데이터 접근을 허용하는 `br-aep-dev` 브리지에 `app-dev`만 연결돼 있는지 확인합니다.
+   - 개발·운영 앱은 IMDSv2에서 같은 EC2 역할의 임시 인증 정보를 받습니다. 브리지를 분리해도 이 역할에 부여된 AWS 권한은 공유합니다.
+   - Docker 브리지를 거쳐 응답을 받을 수 있도록 홉 제한을 2로 설정합니다. 먼저 아래 절차에 따라 호스트 방화벽을 설치하고 전용 브리지에 앱만 연결되는지 확인합니다.
 
 ### EC2 메타데이터 접근 제한 설치
 
@@ -198,11 +198,14 @@ LETSENCRYPT_DIR=/tmp/aepisode-le ACME_WEBROOT=/tmp/aepisode-acme IMAGE=aepisode-
    systemctl show docker.service -p ExecStartPre -p ExecStartPost
    sudo iptables -S FORWARD
    sudo iptables -S DOCKER-USER
+   sudo iptables -S AEP-IMDS
    ```
 
-   `ExecStartPre`와 `ExecStartPost` 양쪽에 `/usr/local/sbin/configure-imds-access.sh`가 보여야 합니다. `FORWARD`의 첫 번째 전달 규칙은 `DOCKER-USER`로 이동해야 하고, `DOCKER-USER`의 첫 번째 규칙은 `br-aep-dev` 이외의 인터페이스에서 `169.254.169.254/32`로 향하는 패킷을 `DROP`해야 합니다.
+   - `ExecStartPre`와 `ExecStartPost` 양쪽에 `/usr/local/sbin/configure-imds-access.sh`가 보여야 합니다.
+   - `FORWARD`의 첫 규칙은 `DOCKER-USER`로, `DOCKER-USER`의 첫 규칙은 `169.254.169.254/32`로 향하는 패킷을 `AEP-IMDS`로 보냅니다. 이전의 `! -i br-aep-dev` 차단 규칙이 남아 있으면 운영 앱도 차단됩니다.
+   - `AEP-IMDS`는 `br-aep-dev`와 `br-aep-prod`에서 온 패킷만 `RETURN`으로 기존 규칙에 넘기고 나머지는 `DROP`합니다.
 
-4. 개발 앱 배포 후 `docker inspect app-dev --format '{{json .NetworkSettings.Networks}}'`로 전용 네트워크 이름을 확인합니다. `docker network inspect <전용 네트워크 이름>`의 `Options`에서 브리지 이름이 `br-aep-dev`인지, `Containers`에는 `app-dev`만 있는지 확인한 뒤 EC2 메타데이터 홉 제한을 `2`로 적용합니다.
+4. 앱 배포 후 `docker inspect <실행 중인 앱 이름> --format '{{json .NetworkSettings.Networks}}'`로 전용 네트워크 이름을 확인합니다. `docker network inspect <전용 네트워크 이름>`에서 `Options`와 `Containers`를 확인합니다. `br-aep-dev`에는 `app-dev`만, `br-aep-prod`에는 실행 중인 `app-prod-blue` 또는 `app-prod-green`만 연결합니다. 전환 중에는 두 운영 앱이 함께 연결될 수 있습니다. Nginx는 공통 네트워크만 사용합니다.
 
 5. 다음 정기 점검에서 EC2를 재부팅한 뒤 `systemctl is-active docker`가 `active`인지 확인하고, 3단계의 명령을 다시 실행해 방화벽 규칙과 순서가 복원됐는지 확인합니다.
 

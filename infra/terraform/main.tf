@@ -82,7 +82,7 @@ resource "aws_instance" "app" {
 
   # IMDSv2 강제 (메타데이터 탈취 공격 방지)
   # 앱 컨테이너가 IMDSv2 응답을 받을 수 있도록 홉 제한을 2로 설정한다.
-  # 컨테이너의 IPv4 메타데이터 접근은 호스트 방화벽에서 br-aep-dev 경로로 제한한다.
+  # 호스트 방화벽에서 개발·운영 앱 전용 브리지의 IPv4 메타데이터 접근만 허용한다.
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
