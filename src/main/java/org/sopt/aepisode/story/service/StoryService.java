@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -27,6 +28,7 @@ public class StoryService {
 
     private static final Limit RECOMMENDED_STORY_LIMIT = Limit.of(10);
     private static final ZoneId KOREA_ZONE = ZoneId.of("Asia/Seoul");
+    private static final int HOME_STORY_COUNT = 3;
 
     private final StoryRepository storyRepository;
     private final ViewingService viewingService;
@@ -56,6 +58,24 @@ public class StoryService {
                 .map(story -> toMyStoryItem(story, viewedStoryIds.contains(story.storyId())))
                 .toList();
         return new GetMyStoriesResponse(stories, hasNext ? toCursor(page.getLast()) : null, hasNext);
+    }
+
+    // 내 동화를 최신순으로 먼저 담고, 3편보다 적으면 남은 자리를 추천 동화로 채운다.
+    // 추천 동화 목록과 같은 이유로 메서드 전체를 트랜잭션으로 묶지 않는다.
+    public List<HomeStory> getHomeStories(Long guardianId) {
+        List<HomeStory> stories = new ArrayList<>();
+        storyRepository.findCompletedStories(guardianId, Limit.of(HOME_STORY_COUNT))
+                .forEach(story -> stories.add(new HomeStory(
+                        story.storyId(), story.title(), toCoverImageUrl(story.coverKey()), HomeStory.Type.MINE)));
+
+        int remaining = HOME_STORY_COUNT - stories.size();
+        if (remaining > 0) {
+            storyRepository.findPublishedRecommendedStories(Instant.now(), Limit.of(remaining))
+                    .forEach(story -> stories.add(new HomeStory(
+                            story.getId(), story.getTitle(), toCoverImageUrl(story.getCoverKey()),
+                            HomeStory.Type.RECOMMENDED)));
+        }
+        return List.copyOf(stories);
     }
 
     private List<CompletedStory> findCompletedStories(Long guardianId, String cursor, Limit limit) {
