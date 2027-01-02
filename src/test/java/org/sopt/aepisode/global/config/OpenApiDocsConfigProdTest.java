@@ -10,6 +10,7 @@ import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
 import org.sopt.aepisode.consent.service.TermsConsentService;
+import org.sopt.aepisode.home.service.HomeService;
 import org.sopt.aepisode.script.service.ScriptService;
 import org.sopt.aepisode.consent.service.GuardianConsentService;
 import org.sopt.aepisode.star.service.StarService;
@@ -56,6 +57,9 @@ class OpenApiDocsConfigProdTest {
 
 	@MockitoBean
 	private StoryService storyService;
+
+	@MockitoBean
+	private HomeService homeService;
 
 	@MockitoBean
 	private AuthenticatedUserService authenticatedUserService;
