@@ -137,6 +137,7 @@ class GuardianNoticeDispatchServiceTest {
 
     private void givenReadyToSend() {
         when(requiredTermsConsentReader.hasCompletedRequiredTerms(GUARDIAN_ID)).thenReturn(true);
-        when(preparationService.prepare(GUARDIAN_ID, EMAIL, CHECKED_AT)).thenReturn(NOTICE_ID);
+        when(preparationService.prepare(GUARDIAN_ID, EMAIL, CHECKED_AT))
+                .thenReturn(new PreparedGuardianNotice(NOTICE_ID, false));
     }
 }

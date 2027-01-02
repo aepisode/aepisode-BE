@@ -85,6 +85,11 @@ public class GuardianNotice extends BaseTimeEntity {
         this.status = GuardianNoticeStatus.FAILED;
     }
 
+    public void markUnconfirmed() {
+        requirePending();
+        this.status = GuardianNoticeStatus.UNCONFIRMED;
+    }
+
     private void requirePending() {
         if (status != GuardianNoticeStatus.PENDING) {
             throw new IllegalStateException("발송 대기 중인 이력만 결과를 기록할 수 있습니다.");

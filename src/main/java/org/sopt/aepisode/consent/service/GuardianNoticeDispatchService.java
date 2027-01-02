@@ -80,7 +80,7 @@ public class GuardianNoticeDispatchService {
             throw new BusinessException(ConsentErrorCode.REQUIRED_TERMS_NOT_COMPLETED);
         }
 
-        Long noticeId = preparationService.prepare(guardianId, recipientEmail, checkedAt);
+        Long noticeId = preparationService.prepare(guardianId, recipientEmail, checkedAt).noticeId();
         String idempotencyKey = namespace + "/guardian-notice/" + noticeId;
 
         try {

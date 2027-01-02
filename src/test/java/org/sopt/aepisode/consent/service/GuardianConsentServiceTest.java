@@ -95,6 +95,16 @@ class GuardianConsentServiceTest {
     }
 
     @Test
+    void 결과를_확인하지_못하고_닫은_발송도_실패로_반환한다() {
+        GuardianNotice closed = GuardianNotice.pending(GUARDIAN_ID, EMAIL, CHECKED_AT);
+        closed.markUnconfirmed();
+        givenNotices(closed, null, null);
+
+        assertThat(guardianConsentService.getGuardianConsent())
+                .isEqualTo(new GetGuardianConsentResponse(SendStatus.FAILED, EMAIL, null, false, null));
+    }
+
+    @Test
     void 이메일을_바꿔_다시_보내다_실패하면_새_이메일과_이전_성공_시각을_반환한다() {
         givenNotices(
                 GuardianNotice.failed(GUARDIAN_ID, NEW_EMAIL, CHECKED_AT),
