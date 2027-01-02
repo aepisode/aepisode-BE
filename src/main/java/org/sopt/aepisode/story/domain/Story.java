@@ -27,6 +27,10 @@ public class Story extends BaseTimeEntity {
     @Column(updatable = false)
     private Long ownerId;
 
+    // 대본이 지워지면 DB가 비운다. 먼저 읽어 둔 값을 다시 저장해 되살리지 않도록 수정하지 않는다.
+    @Column(updatable = false)
+    private Long scriptId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, updatable = false, length = 100)
     private StoryKind kind;
@@ -38,7 +42,8 @@ public class Story extends BaseTimeEntity {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String title;
 
-    @Column(nullable = false, columnDefinition = "TEXT")
+    // 대본 AI가 주제를 쓰기 전까지는 비어 있다.
+    @Column(columnDefinition = "TEXT")
     private String topic;
 
     @Column(columnDefinition = "TEXT")
@@ -47,4 +52,26 @@ public class Story extends BaseTimeEntity {
     private Instant publishedAt;
 
     private Instant hiddenAt;
+
+    public static Story personal(Long ownerId, Long scriptId, String title) {
+        Story story = new Story();
+        story.ownerId = ownerId;
+        story.scriptId = scriptId;
+        story.kind = StoryKind.PERSONAL;
+        story.status = StoryStatus.PROCESSING;
+        story.title = title;
+        return story;
+    }
+
+    public boolean isCompleted() {
+        return status == StoryStatus.COMPLETED;
+    }
+
+    public void restart() {
+        this.status = StoryStatus.PROCESSING;
+    }
+
+    public void fail() {
+        this.status = StoryStatus.FAILED;
+    }
 }

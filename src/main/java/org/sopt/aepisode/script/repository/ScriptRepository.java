@@ -21,6 +21,9 @@ public interface ScriptRepository extends JpaRepository<Script, Long> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	Optional<Script> findForUpdateById(Long id);
 
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	Optional<Script> findForUpdateByIdAndGuardianId(Long id, Long guardianId);
+
 	@Modifying
 	@Query("DELETE FROM Script s WHERE s.guardianId = :guardianId AND s.id <> :keepId")
 	void deleteOthers(@Param("guardianId") Long guardianId, @Param("keepId") Long keepId);

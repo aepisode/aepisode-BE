@@ -12,6 +12,7 @@ import org.sopt.aepisode.star.dto.GetStarsResponse;
 import org.sopt.aepisode.star.exception.StarErrorCode;
 import org.sopt.aepisode.star.repository.StarEntryRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 // 자정마다 모든 보호자에게 지급하는 대신, 그날 별을 처음 확인할 때 지급한다.
@@ -35,8 +36,37 @@ public class StarService {
 	@Transactional
 	public void checkHasStar(Long guardianId) {
 		refill(guardianId);
+		requireStar(guardianId);
+	}
+
+	// 별 확인과 차감 사이에 다른 요청이 끼어들면 별 1개로 두 번 제작할 수 있다. 보호자 행을 잠근 채로 함께 처리한다.
+	// 제작 접수가 취소되면 차감도 취소돼야 하므로 접수하는 트랜잭션 안에서만 부를 수 있다.
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void use(Long guardianId, Long productionId) {
+		lockGuardian(guardianId);
+		LocalDate today = refill(guardianId);
+		requireStar(guardianId);
+		starEntryRepository.save(StarEntry.use(guardianId, productionId, today, clock.instant()));
+	}
+
+	// 오늘 별을 먼저 맞추고 돌려준다. 순서를 바꾸면 자정이 지나 돌려준 별이 어제 별과 함께 소멸한다.
+	// 제작 실패 저장과 함께 성공하거나 취소돼야 하므로 실패를 저장하는 트랜잭션 안에서만 부를 수 있다.
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void refund(Long guardianId, Long productionId) {
+		lockGuardian(guardianId);
+		LocalDate today = refill(guardianId);
+		starEntryRepository.save(StarEntry.refund(guardianId, productionId, today, clock.instant()));
+	}
+
+	private void requireStar(Long guardianId) {
 		if (starEntryRepository.sumDeltaByGuardianId(guardianId) < 1) {
 			throw new BusinessException(StarErrorCode.NO_STAR);
+		}
+	}
+
+	private void lockGuardian(Long guardianId) {
+		if (!guardianService.lockActiveGuardian(guardianId)) {
+			throw new BusinessException(AuthErrorCode.INVALID_LOGIN);
 		}
 	}
 
@@ -47,9 +77,7 @@ public class StarService {
 			return today;
 		}
 		// 동시에 온 요청이 함께 지급하지 않도록 보호자 행을 잠근 뒤 다시 확인한다.
-		if (!guardianService.lockActiveGuardian(guardianId)) {
-			throw new BusinessException(AuthErrorCode.INVALID_LOGIN);
-		}
+		lockGuardian(guardianId);
 		// 잠금을 기다리는 사이 자정이 지났을 수 있어 날짜도 다시 구한다.
 		ZonedDateTime now = ZonedDateTime.now(clock);
 		today = now.toLocalDate();

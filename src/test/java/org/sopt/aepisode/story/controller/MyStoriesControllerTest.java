@@ -22,6 +22,7 @@ import org.sopt.aepisode.global.exception.BusinessException;
 import org.sopt.aepisode.global.exception.CommonErrorCode;
 import org.sopt.aepisode.story.dto.response.GetMyStoriesResponse;
 import org.sopt.aepisode.story.dto.response.GetMyStoriesResponse.StoryItem;
+import org.sopt.aepisode.story.service.StoryProductionService;
 import org.sopt.aepisode.story.service.StoryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -45,6 +46,9 @@ class MyStoriesControllerTest {
 
     @MockitoBean
     private StoryService storyService;
+
+    @MockitoBean
+    private StoryProductionService storyProductionService;
 
     @MockitoBean
     private AuthSessionService authSessionService;
