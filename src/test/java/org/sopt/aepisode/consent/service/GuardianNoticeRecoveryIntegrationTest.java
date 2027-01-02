@@ -40,7 +40,6 @@ import static org.mockito.Mockito.when;
         GuardianService.class,
         GuardianConsentEmailResendGuard.class,
         GuardianNoticePreparationService.class,
-        GuardianNoticePreparationService.class,
         GuardianNoticeResultService.class
 })
 @ActiveProfiles("test")
