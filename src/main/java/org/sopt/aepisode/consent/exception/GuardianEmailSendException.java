@@ -6,7 +6,9 @@ public class GuardianEmailSendException extends BusinessException {
 
     public enum Outcome {
         REJECTED,
-        UNKNOWN
+        UNKNOWN,
+        // 같은 멱등키로 다른 내용을 보냈다. 앞선 발송의 결과는 이 키로 더 확인할 수 없다.
+        CONTENT_MISMATCH
     }
 
     private final Outcome outcome;

@@ -80,20 +80,35 @@ public class GuardianNoticeDispatchService {
             throw new BusinessException(ConsentErrorCode.REQUIRED_TERMS_NOT_COMPLETED);
         }
 
-        Long noticeId = preparationService.prepare(guardianId, recipientEmail, checkedAt).noticeId();
+        PreparedGuardianNotice prepared = preparationService.prepare(guardianId, recipientEmail, checkedAt);
+        Long noticeId = prepared.noticeId();
         String idempotencyKey = namespace + "/guardian-notice/" + noticeId;
 
         try {
             emailClient.send(idempotencyKey, recipientEmail, subject, text);
         } catch (GuardianEmailSendException exception) {
-            if (exception.getOutcome() == GuardianEmailSendException.Outcome.REJECTED) {
-                resultService.recordRejected(noticeId);
-            }
+            recordFailure(prepared, exception.getOutcome());
             throw exception;
         }
 
         OffsetDateTime sentAt = resultService.recordSent(noticeId, OffsetDateTime.now(SERVICE_ZONE));
         return SendGuardianConsentEmailResponse.sent(
                 sentAt, GuardianConsentEmailResendPolicy.resendAvailableAt(sentAt));
+    }
+
+    private void recordFailure(PreparedGuardianNotice prepared, GuardianEmailSendException.Outcome outcome) {
+        switch (outcome) {
+            case REJECTED -> {
+                // 복구 요청이 거절돼도 첫 발송까지 실패한 것은 아니므로, 결과를 모르는 상태로 둔다.
+                if (!prepared.recovery()) {
+                    resultService.recordRejected(prepared.noticeId());
+                }
+            }
+            // 메일 문구가 바뀌면 같은 키로는 계속 거절된다. 이력을 닫아 다음 요청은 새로 보내게 한다.
+            case CONTENT_MISMATCH -> resultService.recordUnconfirmed(prepared.noticeId());
+            case UNKNOWN -> {
+                // 결과를 모르므로 PENDING을 유지한다.
+            }
+        }
     }
 }

@@ -19,6 +19,7 @@ import java.util.List;
 public class ResendEmailClient {
 
     private static final String SEND_EMAIL_URL = "https://api.resend.com/emails";
+    private static final String CONTENT_MISMATCH_ERROR = "invalid_idempotent_request";
 
     private final RestOperations restOperations;
     private final String apiKey;
@@ -57,6 +58,9 @@ public class ResendEmailClient {
         } catch (RestClientResponseException exception) {
             Outcome outcome = switch (exception.getStatusCode().value()) {
                 case 400, 401, 403, 422, 429 -> Outcome.REJECTED;
+                // 처리 중인 요청과 겹쳐도 409라서 오류 이름까지 확인한다.
+                case 409 -> exception.getResponseBodyAsString().contains(CONTENT_MISMATCH_ERROR)
+                        ? Outcome.CONTENT_MISMATCH : Outcome.UNKNOWN;
                 default -> Outcome.UNKNOWN;
             };
             throw new GuardianEmailSendException(outcome);

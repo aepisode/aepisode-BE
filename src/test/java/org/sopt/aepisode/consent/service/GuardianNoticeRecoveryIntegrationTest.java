@@ -1,21 +1,12 @@
 package org.sopt.aepisode.consent.service;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
 import jakarta.persistence.EntityManager;
-import java.time.OffsetDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.UUID;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.sopt.aepisode.consent.exception.ConsentErrorCode;
+import org.sopt.aepisode.consent.exception.GuardianEmailSendException;
+import org.sopt.aepisode.consent.exception.GuardianEmailSendException.Outcome;
+import org.sopt.aepisode.consent.infrastructure.resend.ResendEmailClient;
 import org.sopt.aepisode.global.config.JpaAuditingConfig;
 import org.sopt.aepisode.global.exception.BusinessException;
 import org.sopt.aepisode.guardian.service.GuardianService;
@@ -30,6 +21,17 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.*;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
@@ -37,7 +39,9 @@ import org.springframework.transaction.annotation.Transactional;
         JpaAuditingConfig.class,
         GuardianService.class,
         GuardianConsentEmailResendGuard.class,
-        GuardianNoticePreparationService.class
+        GuardianNoticePreparationService.class,
+        GuardianNoticePreparationService.class,
+        GuardianNoticeResultService.class
 })
 @ActiveProfiles("test")
 class GuardianNoticeRecoveryIntegrationTest {
@@ -48,6 +52,9 @@ class GuardianNoticeRecoveryIntegrationTest {
 
     @Autowired
     private GuardianNoticePreparationService preparationService;
+
+    @Autowired
+    private GuardianNoticeResultService resultService;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -113,6 +120,32 @@ class GuardianNoticeRecoveryIntegrationTest {
     }
 
     @Test
+    void 응답을_받지_못한_발송을_다시_요청하면_같은_멱등키로_확인해_성공으로_저장한다() {
+        Long guardianId = insertGuardian();
+        Long noticeId = insertPending(guardianId, "2 minutes", "2 minutes");
+        ResendEmailClient emailClient = mock(ResendEmailClient.class);
+        when(emailClient.send("test/guardian-notice/" + noticeId, EMAIL, "제목", "본문")).thenReturn("email-123");
+
+        dispatch(emailClient, guardianId);
+
+        assertThat(statuses(guardianId)).containsExactly("SENT");
+    }
+
+    @Test
+    void 메일_문구가_바뀌어_이력을_닫으면_다음_요청은_기다리지_않고_새로_보낸다() {
+        Long guardianId = insertGuardian();
+        Long noticeId = insertPending(guardianId, "2 minutes", "2 minutes");
+        ResendEmailClient emailClient = mock(ResendEmailClient.class);
+        when(emailClient.send("test/guardian-notice/" + noticeId, EMAIL, "제목", "본문"))
+                .thenThrow(new GuardianEmailSendException(Outcome.CONTENT_MISMATCH));
+
+        assertThatThrownBy(() -> dispatch(emailClient, guardianId)).isInstanceOf(GuardianEmailSendException.class);
+        dispatch(emailClient, guardianId);
+
+        assertThat(statuses(guardianId)).containsExactly("UNCONFIRMED", "SENT");
+    }
+
+    @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 동시에_복구를_요청하면_한_건만_진행한다() throws Exception {
         int requests = 4;
@@ -146,6 +179,21 @@ class GuardianNoticeRecoveryIntegrationTest {
             // 이 테스트는 실제 커밋을 사용하므로 이 테스트가 만든 행만 정리한다.
             jdbc.update("DELETE FROM guardian_notice WHERE guardian_id = ?", guardianId);
             jdbc.update("DELETE FROM guardian WHERE id = ?", guardianId);
+        }
+    }
+
+    private void dispatch(ResendEmailClient emailClient, Long guardianId) {
+        RequiredTermsConsentReader termsReader = mock(RequiredTermsConsentReader.class);
+        when(termsReader.hasCompletedRequiredTerms(guardianId)).thenReturn(true);
+        var dispatchService = new GuardianNoticeDispatchService(
+                termsReader, preparationService, emailClient, resultService,
+                mock(AuthenticatedUserService.class), mock(GuardianConsentEmailValidator.class),
+                "test", "제목", "본문");
+        try {
+            dispatchService.dispatch(guardianId, EMAIL, CHECKED_AT, "제목", "본문");
+        } finally {
+            entityManager.flush();
+            entityManager.clear();
         }
     }
 
