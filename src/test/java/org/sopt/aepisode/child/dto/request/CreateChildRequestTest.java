@@ -1,12 +1,9 @@
 package org.sopt.aepisode.child.dto.request;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
-import java.util.List;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -15,6 +12,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.aepisode.child.domain.Gender;
+
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 class CreateChildRequestTest {
 
@@ -54,17 +57,34 @@ class CreateChildRequestTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"2018,1", "2023,12"})
-    void 출생연도와_출생월이_범위의_양_끝이면_통과한다(int birthYear, int birthMonth) {
+    @CsvSource({"1900,1", "2017,12", "2024,1", "2026,12"})
+    void 나이와_관계없이_통과한다(int birthYear, int birthMonth) {
         assertThat(violatedFields(new CreateChildRequest("하준", birthYear, birthMonth, Gender.FEMALE))).isEmpty();
     }
 
     @ParameterizedTest
     @NullSource
-    @ValueSource(ints = {2017, 2024})
-    void 출생연도가_없거나_범위를_벗어나면_거부한다(Integer birthYear) {
+    @ValueSource(ints = {0, 1899})
+    void 출생연도가_없거나_1900년보다_빠르면_거부한다(Integer birthYear) {
         assertThat(violatedFields(new CreateChildRequest("하준", birthYear, 5, Gender.MALE)))
                 .containsExactly("birthYear");
+    }
+
+    @Test
+    void 이번_달에_태어났으면_통과한다() {
+        YearMonth thisMonth = YearMonth.now(ZoneId.of("Asia/Seoul"));
+
+        assertThat(violatedFields(new CreateChildRequest(
+                "하준", thisMonth.getYear(), thisMonth.getMonthValue(), Gender.MALE))).isEmpty();
+    }
+
+    @Test
+    void 아직_오지_않은_달이면_거부한다() {
+        YearMonth nextMonth = YearMonth.now(ZoneId.of("Asia/Seoul")).plusMonths(1);
+
+        assertThat(violatedFields(new CreateChildRequest(
+                "하준", nextMonth.getYear(), nextMonth.getMonthValue(), Gender.MALE)))
+                .containsExactly("bornByThisMonth");
     }
 
     @ParameterizedTest

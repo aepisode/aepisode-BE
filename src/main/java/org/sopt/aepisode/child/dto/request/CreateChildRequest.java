@@ -1,12 +1,11 @@
 package org.sopt.aepisode.child.dto.request;
 
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.*;
 import org.hibernate.validator.constraints.CodePointLength;
 import org.sopt.aepisode.child.domain.Gender;
+
+import java.time.YearMonth;
+import java.time.ZoneId;
 
 public record CreateChildRequest(
         // DB와 같은 기준으로 세도록 @Size 대신 쓴다. @Size는 이모지 하나를 두 글자로 센다.
@@ -16,8 +15,8 @@ public record CreateChildRequest(
         String name,
 
         @NotNull(message = "출생연도를 입력해 주세요.")
-        @Min(value = 2018, message = "출생연도는 2018년부터 2023년까지 입력할 수 있습니다.")
-        @Max(value = 2023, message = "출생연도는 2018년부터 2023년까지 입력할 수 있습니다.")
+        // 가입할 때 나이는 제한하지 않는다. 잘못 입력한 값만 막는다.
+        @Min(value = 1900, message = "출생연도를 다시 확인해 주세요.")
         Integer birthYear,
 
         @NotNull(message = "출생월을 입력해 주세요.")
@@ -29,9 +28,22 @@ public record CreateChildRequest(
         Gender gender
 ) {
 
+    private static final ZoneId SERVICE_ZONE = ZoneId.of("Asia/Seoul");
+
     // 이름은 동화에 그대로 들어가므로 앞뒤 공백을 지운 값으로 검증하고 저장한다.
     public CreateChildRequest {
         name = name == null ? null : name.strip();
+    }
+
+    @AssertTrue(message = "출생연월은 이번 달까지 입력할 수 있습니다.")
+    public boolean isBornByThisMonth() {
+        // 비었거나 범위를 벗어난 값은 각 필드의 검증에서 거부한다.
+        if (birthYear == null || birthMonth == null || birthMonth < 1 || birthMonth > 12) {
+            return true;
+        }
+        YearMonth thisMonth = YearMonth.now(SERVICE_ZONE);
+        return birthYear < thisMonth.getYear()
+                || (birthYear == thisMonth.getYear() && birthMonth <= thisMonth.getMonthValue());
     }
 
     // 로그에 아이 정보가 남지 않게 한다.
