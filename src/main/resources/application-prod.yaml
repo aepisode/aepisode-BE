@@ -1,5 +1,9 @@
 # 운영 서버용: 값은 환경 변수로 주입한다 (서버의 deploy/env/prod.env)
 spring:
+  cloud:
+    aws:
+      sqs:
+        enabled: true
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
@@ -11,3 +15,6 @@ springdoc:
     enabled: false
   swagger-ui:
     enabled: false
+
+script:
+  generation-queue: ${PROD_SCRIPT_GENERATION_QUEUE}

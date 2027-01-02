@@ -8,6 +8,14 @@ spring:
     name: aepisode
   profiles:
     default: local
+  cloud:
+    aws:
+      region:
+        static: ${AWS_REGION:ap-southeast-2}
+      sqs:
+        enabled: false
+        # 큐는 인프라에서 관리하므로 발행과 수신 모두 없는 큐를 생성하지 않는다.
+        queue-not-found-strategy: FAIL
   datasource:
     hikari:
       data-source-properties:
@@ -62,6 +70,8 @@ auth:
     refresh-token-encryption-key: ${APPLE_REFRESH_TOKEN_ENCRYPTION_KEY:}
 
 script:
+  # API 서버 한 대에서 동시에 처리할 대본 생성 작업 수
+  generation-concurrency: 2
   # 하루에 만들 수 있는 대본 수. 기획 테스트 뒤에 정한다 (C-1)
   daily-limit: ${SCRIPT_DAILY_LIMIT:5}
   worry-checks-per-minute: 5
