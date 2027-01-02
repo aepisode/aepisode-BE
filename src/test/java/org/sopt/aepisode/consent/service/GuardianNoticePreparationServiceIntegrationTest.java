@@ -1,18 +1,5 @@
 package org.sopt.aepisode.consent.service;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
-import java.time.OffsetDateTime;
-import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.sopt.aepisode.consent.exception.ConsentErrorCode;
@@ -31,6 +18,14 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.OffsetDateTime;
+import java.util.UUID;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -77,7 +72,7 @@ class GuardianNoticePreparationServiceIntegrationTest {
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
             Future<?> first = executor.submit(() -> transactions.executeWithoutResult(status -> {
                 firstSession.set(currentSessionId());
-                Long noticeId = preparationService.prepare(guardianId, EMAIL, CHECKED_AT);
+                Long noticeId = preparationService.prepare(guardianId, EMAIL, CHECKED_AT).noticeId();
                 firstPrepared.complete(noticeId);
 
                 // prepare()가 참여한 트랜잭션을 열어 둬서 보호자 행의 잠금을 유지한다.
@@ -90,7 +85,7 @@ class GuardianNoticePreparationServiceIntegrationTest {
                 Future<Long> second = executor.submit(() -> transactions.execute(status -> {
                     jdbc.execute("SET LOCAL lock_timeout = '10s'");
                     secondSession.complete(currentSessionId());
-                    return preparationService.prepare(guardianId, EMAIL, CHECKED_AT);
+                    return preparationService.prepare(guardianId, EMAIL, CHECKED_AT).noticeId();
                 }));
 
                 int secondSessionId = secondSession.get(5, TimeUnit.SECONDS);
@@ -127,9 +122,9 @@ class GuardianNoticePreparationServiceIntegrationTest {
         Long firstGuardianId = insertGuardian();
         Long secondGuardianId = insertGuardian();
 
-        Long firstNoticeId = preparationService.prepare(firstGuardianId, EMAIL, CHECKED_AT);
+        Long firstNoticeId = preparationService.prepare(firstGuardianId, EMAIL, CHECKED_AT).noticeId();
         Long secondNoticeId = preparationService.prepare(
-                secondGuardianId, "other@example.com", CHECKED_AT);
+                secondGuardianId, "other@example.com", CHECKED_AT).noticeId();
 
         assertThat(secondNoticeId).isNotEqualTo(firstNoticeId);
         assertThat(jdbc.queryForObject("""
@@ -141,7 +136,7 @@ class GuardianNoticePreparationServiceIntegrationTest {
 
     @Test
     void 같은_발송의_성공을_두_번_기록해도_최초_발송_시각을_유지한다() {
-        Long noticeId = preparationService.prepare(insertGuardian(), EMAIL, CHECKED_AT);
+        Long noticeId = preparationService.prepare(insertGuardian(), EMAIL, CHECKED_AT).noticeId();
         OffsetDateTime firstSentAt = CHECKED_AT.plusSeconds(2);
 
         resultService.recordSent(noticeId, firstSentAt);
@@ -157,16 +152,16 @@ class GuardianNoticePreparationServiceIntegrationTest {
 
     @Test
     void 같은_발송의_거절을_두_번_기록해도_실패_상태와_빈_발송_시각을_유지한다() {
-        Long noticeId = preparationService.prepare(insertGuardian(), EMAIL, CHECKED_AT);
+        Long noticeId = preparationService.prepare(insertGuardian(), EMAIL, CHECKED_AT).noticeId();
 
         resultService.recordRejected(noticeId);
         resultService.recordRejected(noticeId);
 
         entityManager.flush();
         assertThat(jdbc.queryForObject("""
-            SELECT count(*) FROM guardian_notice
-            WHERE id = ? AND status = 'FAILED' AND sent_at IS NULL
-            """, Long.class, noticeId))
+                SELECT count(*) FROM guardian_notice
+                WHERE id = ? AND status = 'FAILED' AND sent_at IS NULL
+                """, Long.class, noticeId))
                 .isEqualTo(1L);
     }
 

@@ -1,8 +1,5 @@
 package org.sopt.aepisode.consent.service;
 
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.sopt.aepisode.consent.domain.GuardianNotice;
@@ -14,6 +11,10 @@ import org.sopt.aepisode.guardian.service.GuardianService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 
 @Service
 @RequiredArgsConstructor
@@ -58,7 +59,7 @@ public class GuardianConsentService {
         return switch (status) {
             case SENT -> SendStatus.SENT;
             // 접수됐는지 모르는 발송은 메일 보내기 API도 실패로 응답하므로 같은 결과를 준다.
-            case PENDING, FAILED -> SendStatus.FAILED;
+            case PENDING, FAILED, UNCONFIRMED -> SendStatus.FAILED;
         };
     }
 

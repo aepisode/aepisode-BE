@@ -1,12 +1,13 @@
 package org.sopt.aepisode.consent.service;
 
-import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
 import org.sopt.aepisode.consent.domain.GuardianNotice;
 import org.sopt.aepisode.consent.domain.GuardianNoticeStatus;
 import org.sopt.aepisode.consent.repository.GuardianNoticeRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.OffsetDateTime;
 
 @Service
 @RequiredArgsConstructor
@@ -36,6 +37,15 @@ public class GuardianNoticeResultService {
         }
 
         notice.markFailed();
+    }
+
+    @Transactional
+    public void recordUnconfirmed(Long noticeId) {
+        GuardianNotice notice = findForUpdate(noticeId);
+        if (notice.getStatus() == GuardianNoticeStatus.UNCONFIRMED) {
+            return;
+        }
+        notice.markUnconfirmed();
     }
 
     private GuardianNotice findForUpdate(Long noticeId) {

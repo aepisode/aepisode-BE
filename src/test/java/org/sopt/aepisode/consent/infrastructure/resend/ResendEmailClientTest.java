@@ -100,6 +100,24 @@ class ResendEmailClientTest {
     }
 
     @Test
+    void 처리_중인_같은_요청이_있으면_발송_결과를_미확정으로_처리한다() {
+        server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.CONFLICT)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"statusCode\":409,\"name\":\"concurrent_idempotent_requests\"}"));
+
+        assertSendFailed(Outcome.UNKNOWN);
+    }
+
+    @Test
+    void 같은_멱등키로_다른_내용을_보내면_내용_불일치로_처리한다() {
+        server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.CONFLICT)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"statusCode\":409,\"name\":\"invalid_idempotent_request\"}"));
+
+        assertSendFailed(Outcome.CONTENT_MISMATCH);
+    }
+
+    @Test
     void 응답_시간이_초과되면_발송_실패_오류를_반환한다() {
         server.expect(requestTo(URL))
                 .andRespond(withException(new SocketTimeoutException()));

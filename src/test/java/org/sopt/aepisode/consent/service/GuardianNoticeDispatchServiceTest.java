@@ -3,6 +3,8 @@ package org.sopt.aepisode.consent.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sopt.aepisode.auth.service.AuthenticatedUserService;
@@ -111,6 +113,45 @@ class GuardianNoticeDispatchServiceTest {
     }
 
     @Test
+    void 복구에_성공하면_기존_멱등키로_요청하고_성공을_기록한다() {
+        givenRecovery();
+        OffsetDateTime recordedAt = CHECKED_AT.plusSeconds(3);
+        when(emailClient.send(KEY, EMAIL, SUBJECT, TEXT)).thenReturn("email-123");
+        when(resultService.recordSent(eq(NOTICE_ID), any(OffsetDateTime.class))).thenReturn(recordedAt);
+
+        var response = service.dispatch(GUARDIAN_ID, EMAIL, CHECKED_AT, SUBJECT, TEXT);
+
+        assertThat(response.sendStatus()).isEqualTo("SENT");
+        assertThat(response.sentAt()).isEqualTo(recordedAt);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Outcome.class, names = {"REJECTED", "UNKNOWN"})
+    void 복구가_거절되거나_결과를_모르면_이력을_대기로_유지한다(Outcome outcome) {
+        givenRecovery();
+        var failure = new GuardianEmailSendException(outcome);
+        when(emailClient.send(KEY, EMAIL, SUBJECT, TEXT)).thenThrow(failure);
+
+        assertThatThrownBy(() -> service.dispatch(GUARDIAN_ID, EMAIL, CHECKED_AT, SUBJECT, TEXT))
+                .isSameAs(failure);
+
+        verifyNoInteractions(resultService);
+    }
+
+    @Test
+    void 메일_문구가_바뀌어_복구할_수_없으면_이력을_닫고_오류를_전달한다() {
+        givenRecovery();
+        var mismatch = new GuardianEmailSendException(Outcome.CONTENT_MISMATCH);
+        when(emailClient.send(KEY, EMAIL, SUBJECT, TEXT)).thenThrow(mismatch);
+
+        assertThatThrownBy(() -> service.dispatch(GUARDIAN_ID, EMAIL, CHECKED_AT, SUBJECT, TEXT))
+                .isSameAs(mismatch);
+
+        verify(resultService).recordUnconfirmed(NOTICE_ID);
+        verifyNoMoreInteractions(resultService);
+    }
+
+    @Test
     void 필수_약관_동의를_마치지_않으면_발송_이력을_만들거나_메일을_보내지_않는다() {
         when(requiredTermsConsentReader.hasCompletedRequiredTerms(GUARDIAN_ID)).thenReturn(false);
 
@@ -136,7 +177,16 @@ class GuardianNoticeDispatchServiceTest {
     }
 
     private void givenReadyToSend() {
+        givenPrepared(false);
+    }
+
+    private void givenRecovery() {
+        givenPrepared(true);
+    }
+
+    private void givenPrepared(boolean recovery) {
         when(requiredTermsConsentReader.hasCompletedRequiredTerms(GUARDIAN_ID)).thenReturn(true);
-        when(preparationService.prepare(GUARDIAN_ID, EMAIL, CHECKED_AT)).thenReturn(NOTICE_ID);
+        when(preparationService.prepare(GUARDIAN_ID, EMAIL, CHECKED_AT))
+                .thenReturn(new PreparedGuardianNotice(NOTICE_ID, recovery));
     }
 }
