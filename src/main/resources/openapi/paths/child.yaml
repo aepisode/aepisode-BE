@@ -11,7 +11,8 @@ children:
       - 이름의 앞뒤 공백은 지우고 저장한다. 줄바꿈 같은 제어 문자는 받지 않는다.
       - 이미 등록했으면 409(CHILD_409_001)로 답한다. 앱은 가입을 마친 것으로 보고 홈으로 이동한다.
       - 아이 정보를 저장한다. 보호자 이름은 '{아이 이름} 보호자'로 보여주고, 고칠 수 없다.
-      - 가입 단계를 DONE으로 바꾼다. 출생연도는 2018년~2023년만 받는다.
+      - 가입 단계를 DONE으로 바꾼다.
+      - 나이는 제한하지 않는다. 출생연도가 1900년보다 빠르거나 출생연월이 이번 달(한국 시간)보다 늦으면 400으로 답한다.
     requestBody:
       required: true
       content:
@@ -48,7 +49,7 @@ children:
               $ref: ../common.yaml#/schemas/ErrorBody
             examples:
               COMMON_400_002:
-                summary: 이름이 비었거나 10자를 넘거나, 출생연도가 2018년~2023년이 아님
+                summary: 이름이 비었거나 10자를 넘거나, 출생연월이 올바르지 않음
                 value:
                   success: false
                   data: null
@@ -134,7 +135,7 @@ myChild:
     description: |
       아이 정보를 고친다.
 
-      - 보낸 항목만 바꾼다. 최소 1개는 보내야 한다. 출생연도는 2018년~2023년만 받는다.
+      - 보낸 항목만 바꾼다. 최소 1개는 보내야 한다. 출생연월은 아이 등록 API와 같은 기준으로 확인한다.
       - 바꾼 내용은 다음에 만드는 동화부터 적용한다. 이미 만든 동화는 바뀌지 않는다.
     requestBody:
       required: true
@@ -168,7 +169,7 @@ myChild:
               $ref: ../common.yaml#/schemas/ErrorBody
             examples:
               COMMON_400_002:
-                summary: 이름이 비었거나 10자를 넘거나, 출생연도가 2018년~2023년이 아님
+                summary: 이름이 비었거나 10자를 넘거나, 출생연월이 올바르지 않음
                 value:
                   success: false
                   data: null
@@ -208,8 +209,7 @@ schemas:
         example: 하준
       birthYear:
         type: integer
-        minimum: 2018
-        maximum: 2023
+        minimum: 1900
         description: 출생연도
         example: 2021
       birthMonth:
@@ -315,8 +315,7 @@ schemas:
       birthYear:
         type: integer
         nullable: true
-        minimum: 2018
-        maximum: 2023
+        minimum: 1900
         description: 출생연도
         example: 2021
       birthMonth:
