@@ -6,6 +6,7 @@ import org.sopt.aepisode.auth.service.AuthSessionService;
 import org.sopt.aepisode.auth.service.AuthenticatedUserService;
 import org.sopt.aepisode.auth.service.NonceService;
 import org.sopt.aepisode.auth.service.TokenReissueService;
+import org.sopt.aepisode.child.service.ChildService;
 import org.sopt.aepisode.consent.service.GuardianConsentService;
 import org.sopt.aepisode.consent.service.TermsConsentService;
 import org.sopt.aepisode.script.service.ScriptService;
@@ -56,6 +57,9 @@ class OpenApiDocsConfigTest {
 
 	@MockitoBean
 	private StoryService storyService;
+
+    @MockitoBean
+    private ChildService childService;
 
     @MockitoBean
     private AuthenticatedUserService authenticatedUserService;
